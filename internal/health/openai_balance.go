@@ -52,10 +52,11 @@ func (c *Checker) openAIQuota(ctx context.Context, credentials openaicompat.Cred
 	if snapshot.Balance.Estimated {
 		browser := credentials.OpenAIBilling.GrantCredentials()
 		var previous openaibilling.Snapshot
-		if json.Unmarshal(account.QuotaSnapshot, &previous) == nil && previous.PlanType == openaibilling.PlanType &&
+		sameGrant := json.Unmarshal(account.QuotaSnapshot, &previous) == nil && previous.PlanType == openaibilling.PlanType &&
 			previous.Balance.GrantStartAt == snapshot.Balance.GrantStartAt &&
 			previous.Balance.ExpiresAt == snapshot.Balance.ExpiresAt &&
-			previous.Balance.Granted == snapshot.Balance.Granted {
+			previous.Balance.Granted == snapshot.Balance.Granted
+		if sameGrant {
 			snapshot.GrantDepletedAt = previous.GrantDepletedAt
 		}
 		if account.Status == domain.AccountExhausted && snapshot.Balance.Remaining > 0 &&
@@ -64,6 +65,13 @@ func (c *Checker) openAIQuota(ctx context.Context, credentials openaicompat.Cred
 			if grantErr == nil && grant.PlanType == openaibilling.PlanType && grant.Balance.Remaining <= 0 && grant.Balance.PaidAvailable == 0 {
 				snapshot.GrantDepletedAt = c.now().Unix()
 			}
+		}
+		if sameGrant && previous.Balance.Remaining >= 0 && snapshot.Balance.Remaining > previous.Balance.Remaining &&
+			snapshot.GrantDepletedAt == previous.GrantDepletedAt {
+			// Lagging Costs buckets cannot raise the balance of an already
+			// recorded grant. Retain the older observation time as well.
+			result.QuotaSkipped = true
+			return result
 		}
 	}
 	result.QuotaSnapshot, _ = json.Marshal(snapshot)

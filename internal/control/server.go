@@ -123,6 +123,8 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/pools", s.admin(s.listPools))
 	mux.HandleFunc("POST /api/v1/pools", s.admin(s.createPool))
 	mux.HandleFunc("PUT /api/v1/pools/{id}", s.admin(s.updatePool))
+	mux.HandleFunc("PUT /api/v1/pools/{id}/chat-credits", s.admin(s.configureChatCredits))
+	mux.HandleFunc("PATCH /api/v1/pools/{id}/chat-credits", s.admin(s.toggleChatCredits))
 	mux.HandleFunc("POST /api/v1/pools/{id}/accounts", s.admin(s.addPoolAccount))
 	mux.HandleFunc("GET /api/v1/api-keys", s.admin(s.listAPIKeys))
 	mux.HandleFunc("POST /api/v1/api-keys", s.admin(s.createAPIKey))

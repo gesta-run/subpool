@@ -803,3 +803,52 @@ func TestPostgresAPIKeyCapacityRoutesToAvailableAccount(t *testing.T) {
 		}
 	}
 }
+
+func TestPostgresPoolChatCreditsToggleIsVisibleToExistingKey(t *testing.T) {
+	databaseURL := os.Getenv("SUBPOOL_TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("SUBPOOL_TEST_DATABASE_URL is not set")
+	}
+	ctx := context.Background()
+	database, err := Open(ctx, databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	accountID := "00000000-0000-4000-8000-000000009241"
+	poolID := "00000000-0000-4000-8000-000000009242"
+	keyID := "00000000-0000-4000-8000-000000009243"
+	digest := bytes.Repeat([]byte{184}, 32)
+	account := domain.ProviderAccount{ID: accountID, Provider: domain.ProviderOpenAICompatible, CredentialType: domain.CredentialAPIKey,
+		DisplayName: "Example business account", SubjectHMAC: digest, CredentialCiphertext: []byte("encrypted"), Status: domain.AccountActive}
+	if err := database.CreateProviderAccount(ctx, account); err != nil {
+		t.Fatal(err)
+	}
+	pool := domain.Pool{ID: poolID, Name: "Example business pool", Provider: domain.ProviderOpenAICompatible,
+		Accounts: []domain.PoolAccount{{ProviderAccountID: accountID, Weight: 1, Enabled: true}},
+	}
+	if err := database.CreatePool(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.CreateAPIKeyAndBind(ctx, domain.APIKey{ID: keyID, PoolID: poolID, KeyHMAC: digest, EmployeeName: "Example"}); err != nil {
+		t.Fatal(err)
+	}
+	policy := domain.ChatCreditRoute{Enabled: true, AccountIDs: []string{"example"}, Models: map[string]string{"qwen-example": "gpt-example"}}
+	if err := database.ConfigurePoolChatCredits(ctx, poolID, policy); err != nil {
+		t.Fatal(err)
+	}
+	for _, enabled := range []bool{true, false, true} {
+		if err := database.SetPoolChatCreditsEnabled(ctx, poolID, enabled); err != nil {
+			t.Fatal(err)
+		}
+		route, err := database.ResolveAPIKey(ctx, digest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if route.Account.ID != accountID || route.Pool.ChatCredits == nil || route.Pool.ChatCredits.Enabled != enabled ||
+			route.Pool.ChatCredits.Models["qwen-example"] != "gpt-example" || len(route.Pool.ChatCredits.AccountIDs) != 1 {
+			t.Fatalf("unexpected policy or key binding: %+v", route.Pool.ChatCredits)
+		}
+	}
+}

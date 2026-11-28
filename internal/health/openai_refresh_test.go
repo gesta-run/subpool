@@ -227,3 +227,22 @@ func TestExhaustedCostsEstimateChecksCreditGrants(t *testing.T) {
 		})
 	}
 }
+
+func TestLaggingCostsCannotRaiseSameGrantBalance(t *testing.T) {
+	credentials := pollingCredentials()
+	c := NewChecker(nil, nil, nil, nil)
+	c.openaiBalance = &grantBalanceProbe{}
+	previous := openaibilling.Snapshot{
+		PlanType: openaibilling.PlanType,
+		Balance: openaibilling.Balance{
+			Granted: credentials.GrantAmount, Remaining: 25,
+			GrantStartAt: credentials.GrantStartAt, ExpiresAt: credentials.GrantExpiresAt,
+		},
+	}
+	raw, _ := json.Marshal(previous)
+	account := domain.ProviderAccount{ID: "example", Status: domain.AccountActive, QuotaSnapshot: raw}
+	result := c.openAIQuota(context.Background(), openaicompat.Credentials{OpenAIBilling: &credentials}, account, true)
+	if !result.QuotaSkipped || len(result.QuotaSnapshot) != 0 {
+		t.Fatal("lagging Costs must preserve the verified balance and observation time")
+	}
+}

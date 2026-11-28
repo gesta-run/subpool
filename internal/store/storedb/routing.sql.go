@@ -84,6 +84,25 @@ func (q *Queries) BindAPIKey(ctx context.Context, arg BindAPIKeyParams) error {
 	return err
 }
 
+const configurePoolChatCredits = `-- name: ConfigurePoolChatCredits :execrows
+UPDATE pools
+SET chat_credits = $1, updated_at = now()
+WHERE id = $2
+`
+
+type ConfigurePoolChatCreditsParams struct {
+	Route []byte
+	ID    string
+}
+
+func (q *Queries) ConfigurePoolChatCredits(ctx context.Context, arg ConfigurePoolChatCreditsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, configurePoolChatCredits, arg.Route, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const createAPIKey = `-- name: CreateAPIKey :exec
 INSERT INTO api_keys(id, pool_id, employee_id, key_hmac, key_hint, scopes, rate_limit, expires_at)
 VALUES ($1, $2, $3, $4,
@@ -368,24 +387,34 @@ func (q *Queries) ListPoolAccounts(ctx context.Context) ([]PoolAccount, error) {
 }
 
 const listPools = `-- name: ListPools :many
-SELECT id, name, provider, created_at, updated_at
+SELECT id, name, provider, chat_credits, created_at, updated_at
 FROM pools
 ORDER BY created_at
 `
 
-func (q *Queries) ListPools(ctx context.Context) ([]Pool, error) {
+type ListPoolsRow struct {
+	ID          string
+	Name        string
+	Provider    string
+	ChatCredits []byte
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+}
+
+func (q *Queries) ListPools(ctx context.Context) ([]ListPoolsRow, error) {
 	rows, err := q.db.Query(ctx, listPools)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Pool
+	var items []ListPoolsRow
 	for rows.Next() {
-		var i Pool
+		var i ListPoolsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Name,
 			&i.Provider,
+			&i.ChatCredits,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {
@@ -818,7 +847,7 @@ SELECT
     k.rate_limit, k.expires_at AS key_expires_at, k.revoked_at, k.last_used_at,
     k.created_at AS key_created_at,
     p.id AS pool_id, p.name AS pool_name, p.provider AS pool_provider,
-    p.created_at AS pool_created_at, p.updated_at AS pool_updated_at,
+    p.created_at AS pool_created_at, p.updated_at AS pool_updated_at, p.chat_credits,
     a.id AS account_id, a.provider AS account_provider, a.credential_type,
     a.display_name, a.credential_ciphertext, a.credential_version, a.status,
     a.fast_mode_enabled, a.health_status, a.quota_snapshot, a.quota_checked_at,
@@ -853,6 +882,7 @@ type ResolveAPIKeyRow struct {
 	PoolProvider         string
 	PoolCreatedAt        pgtype.Timestamptz
 	PoolUpdatedAt        pgtype.Timestamptz
+	ChatCredits          []byte
 	AccountID            string
 	AccountProvider      string
 	CredentialType       string
@@ -893,6 +923,7 @@ func (q *Queries) ResolveAPIKey(ctx context.Context, keyHmac []byte) (ResolveAPI
 		&i.PoolProvider,
 		&i.PoolCreatedAt,
 		&i.PoolUpdatedAt,
+		&i.ChatCredits,
 		&i.AccountID,
 		&i.AccountProvider,
 		&i.CredentialType,
@@ -1174,6 +1205,26 @@ func (q *Queries) SelectAccountForUpdate(ctx context.Context, arg SelectAccountF
 	var id string
 	err := row.Scan(&id)
 	return id, err
+}
+
+const setPoolChatCreditsEnabled = `-- name: SetPoolChatCreditsEnabled :execrows
+UPDATE pools
+SET chat_credits = jsonb_set(chat_credits, '{enabled}', to_jsonb($1::boolean)),
+    updated_at = now()
+WHERE id = $2 AND chat_credits IS NOT NULL
+`
+
+type SetPoolChatCreditsEnabledParams struct {
+	Enabled bool
+	ID      string
+}
+
+func (q *Queries) SetPoolChatCreditsEnabled(ctx context.Context, arg SetPoolChatCreditsEnabledParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setPoolChatCreditsEnabled, arg.Enabled, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const updateAPIKeyActivity = `-- name: UpdateAPIKeyActivity :exec
