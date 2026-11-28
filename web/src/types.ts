@@ -118,6 +118,7 @@ export interface PoolAccount {
 }
 
 export interface Pool {
+  chat_credits?: { enabled: boolean }
   id: string
   name: string
   provider: string

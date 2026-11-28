@@ -77,12 +77,13 @@ type Settings struct {
 }
 
 type Pool struct {
-	ID        string        `json:"id"`
-	Name      string        `json:"name"`
-	Provider  string        `json:"provider"`
-	Accounts  []PoolAccount `json:"accounts,omitempty"`
-	CreatedAt time.Time     `json:"created_at"`
-	UpdatedAt time.Time     `json:"updated_at"`
+	ID          string           `json:"id"`
+	Name        string           `json:"name"`
+	Provider    string           `json:"provider"`
+	Accounts    []PoolAccount    `json:"accounts,omitempty"`
+	ChatCredits *ChatCreditRoute `json:"chat_credits,omitempty"`
+	CreatedAt   time.Time        `json:"created_at"`
+	UpdatedAt   time.Time        `json:"updated_at"`
 }
 
 type PoolAccount struct {

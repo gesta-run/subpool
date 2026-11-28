@@ -1,0 +1,132 @@
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gesta-run/subpool/internal/domain"
+	"github.com/gesta-run/subpool/internal/provider/openaibilling"
+	"github.com/gesta-run/subpool/internal/provider/openaicompat"
+	"github.com/gesta-run/subpool/internal/store"
+)
+
+type creditChatStore struct {
+	*fakeStore
+	accounts map[string]domain.ProviderAccount
+}
+
+func (s *creditChatStore) GetProviderAccount(_ context.Context, id string) (domain.ProviderAccount, error) {
+	if account, ok := s.accounts[id]; ok {
+		return account, nil
+	}
+	return domain.ProviderAccount{}, store.ErrNotFound
+}
+
+type creditChatProvider struct {
+	t         *testing.T
+	accounts  []string
+	exhausted map[string]bool
+}
+
+func (p *creditChatProvider) Responses(context.Context, []byte, http.Header, openaicompat.Credentials) (*http.Response, error) {
+	p.t.Fatal("chat request unexpectedly changed protocol")
+	return nil, nil
+}
+
+func (p *creditChatProvider) ChatCompletions(_ context.Context, body []byte, _ http.Header, creds openaicompat.Credentials) (*http.Response, error) {
+	p.accounts = append(p.accounts, creds.APIKey)
+	var request map[string]any
+	if err := json.Unmarshal(body, &request); err != nil {
+		p.t.Fatal(err)
+	}
+	status := http.StatusOK
+	payload := `{"id":"example","model":"qwen-example","usage":{"prompt_tokens":2,"completion_tokens":1}}`
+	if creds.APIKey != "bailian" {
+		if request["model"] != "gpt-example" || request["max_completion_tokens"] != float64(15) ||
+			request["response_format"] == nil || request["temperature"] != nil || request["enable_thinking"] != nil || request["max_tokens"] != nil {
+			p.t.Fatalf("promotional request=%v", request)
+		}
+		payload = `{"id":"example","model":"gpt-example","usage":{"prompt_tokens":2,"completion_tokens":1}}`
+		if p.exhausted[creds.APIKey] {
+			status = http.StatusTooManyRequests
+			payload = `{"error":{"code":"insufficient_quota"}}`
+		}
+	} else if request["model"] != "qwen-example" || request["enable_thinking"] != false || request["max_tokens"] != float64(15) {
+		p.t.Fatalf("fallback request=%v", request)
+	}
+	return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(payload))}, nil
+}
+
+func TestChatCreditRouting(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		enabled   bool
+		expired   bool
+		stale     bool
+		exhausted map[string]bool
+		want      []string
+	}{
+		{name: "prefers earliest expiry", enabled: true, want: []string{"earlier"}},
+		{name: "uses next grant after rejection", enabled: true, exhausted: map[string]bool{"earlier": true}, want: []string{"earlier", "later"}},
+		{name: "falls back after both rejections", enabled: true, exhausted: map[string]bool{"earlier": true, "later": true}, want: []string{"earlier", "later", "bailian"}},
+		{name: "skips expired credits", enabled: true, expired: true, want: []string{"bailian"}},
+		{name: "skips stale credits", enabled: true, stale: true, want: []string{"bailian"}},
+		{name: "switch off", want: []string{"bailian"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server, fixture, _, key := newTestServer(t)
+			now := time.Now()
+			makeAccount := func(id, url string, expiry time.Time) domain.ProviderAccount {
+				checked := now
+				if test.stale {
+					checked = now.Add(-48 * time.Hour)
+				}
+				raw, _ := json.Marshal(openaicompat.Credentials{
+					BaseURL: url, APIKey: id, OpenAIBilling: &openaibilling.Credentials{
+						AdminKey: "sk-admin-example", OrganizationID: "org-example", GrantAmount: 20, GrantStartAt: now.Add(-time.Hour).Unix(), GrantExpiresAt: expiry.Unix(),
+					},
+				})
+				enc, _ := server.cipher.Encrypt(raw)
+				snapshot, _ := json.Marshal(openaibilling.Snapshot{PlanType: openaibilling.PlanType,
+					Balance: openaibilling.Balance{Granted: 20, Remaining: 10, ExpiresAt: expiry.Unix(), GrantStartAt: now.Add(-time.Hour).Unix()},
+				})
+				return domain.ProviderAccount{ID: id, Provider: domain.ProviderOpenAICompatible, CredentialType: domain.CredentialAPIKey, CredentialCiphertext: enc,
+					Status: domain.AccountActive, QuotaSnapshot: snapshot, QuotaCheckedAt: &checked}
+			}
+			expiry := now.Add(24 * time.Hour)
+			if test.expired {
+				expiry = now.Add(-time.Hour)
+			}
+			store := &creditChatStore{fakeStore: fixture, accounts: map[string]domain.ProviderAccount{
+				"earlier": makeAccount("earlier", "https://api.openai.com/v1", expiry),
+				"later":   makeAccount("later", "https://api.openai.com/v1", expiry.Add(time.Minute)),
+			}}
+			server.store = store
+			fixture.route.Pool.ChatCredits = &domain.ChatCreditRoute{Enabled: test.enabled, AccountIDs: []string{"later", "earlier"}, Models: map[string]string{"qwen-example": "gpt-example"}}
+			fixture.route.Pool.Provider = domain.ProviderOpenAICompatible
+			fixture.route.Account = makeAccount("bailian", "https://example.test/v1", expiry)
+			provider := &creditChatProvider{t: t, exhausted: test.exhausted}
+			server.compatible = provider
+			response := serveGateway(t, server, key, "/v1/chat/completions", `{"model":"qwen-example","messages":[],"max_tokens":15,"enable_thinking":false,"temperature":0,"response_format":{"type":"json_object"}}`)
+			if response.Code != 200 || !reflect.DeepEqual(provider.accounts, test.want) {
+				t.Fatalf("status=%d body=%s attempts=%v want=%v", response.Code, response.Body.String(), provider.accounts, test.want)
+			}
+			if test.want[len(test.want)-1] == "bailian" {
+				if response.Header().Get(chatRouteHeader) != "" || !strings.Contains(response.Body.String(), `"model":"qwen-example"`) {
+					t.Fatalf("incorrect fallback response %s", response.Body.String())
+				}
+			} else if response.Header().Get(chatRouteHeader) != "openai-promotional" || !strings.Contains(response.Body.String(), `"model":"gpt-example"`) {
+				t.Fatalf("incorrect promotional response %s", response.Body.String())
+			}
+			if len(fixture.availabilityUpdates) != len(test.exhausted) {
+				t.Fatalf("exhaustion updates=%v", fixture.availabilityUpdates)
+			}
+		})
+	}
+}

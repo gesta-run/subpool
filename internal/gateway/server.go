@@ -246,7 +246,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer releaseBody()
-	response, ok := s.call(w, r, route, adapter.Request{Kind: "chat_completions", Model: meta.Model, Body: body}, "")
+	response, ok := s.callPromotionalChat(w, r, route, adapter.Request{Kind: "chat_completions", Model: meta.Model, Body: body})
 	releaseBody()
 	if !ok {
 		return
@@ -254,11 +254,16 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	defer response.Body.Close()
 	accountID := response.Header.Get(accountHeader)
 	response.Header.Del(accountHeader)
+	response.Header.Del(chatRouteHeader)
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		s.proxyUpstreamError(w, response.Response)
 		return
 	}
-	response.Render(w, meta.Stream, adapter.Request{Kind: "chat_completions", Model: meta.Model, IncludeUsage: meta.StreamOptions.IncludeUsage},
+	model := meta.Model
+	if w.Header().Get(chatRouteHeader) == "openai-promotional" {
+		model = route.Pool.ChatCredits.Models[model]
+	}
+	response.Render(w, meta.Stream, adapter.Request{Kind: "chat_completions", Model: model, IncludeUsage: meta.StreamOptions.IncludeUsage},
 		s.responseObserver(route.Key.ID, "", accountID))
 }
 
@@ -429,6 +434,10 @@ func (s *Server) call(w http.ResponseWriter, r *http.Request, route domain.KeyRo
 }
 
 func (s *Server) attemptAccount(r *http.Request, route domain.KeyRoute, request adapter.Request, account domain.ProviderAccount) (*adapter.Response, retryReason, bool) {
+	return s.attemptAccountWithPolicy(r, route, request, account, false)
+}
+
+func (s *Server) attemptAccountWithPolicy(r *http.Request, route domain.KeyRoute, request adapter.Request, account domain.ProviderAccount, promotionalChat bool) (*adapter.Response, retryReason, bool) {
 	if isImageRequest(request.Kind) && !isCodexSubscriptionAccount(account) {
 		return nil, retryUnsupported, false
 	}
@@ -437,9 +446,23 @@ func (s *Server) attemptAccount(r *http.Request, route domain.KeyRoute, request 
 		s.recordHealthFailure(r.Context(), account.ID, "credential_unavailable")
 		return nil, retryUnavailable, false
 	}
-	if s.promotionalAPIFallback && route.Pool.Provider == domain.ProviderMixed && account.Provider == domain.ProviderOpenAICompatible && openaibilling.SupportsURL(credentials.Compatible.BaseURL) {
-		if _, ok := openaibilling.PromotionalBudget(account.QuotaSnapshot, account.QuotaCheckedAt, account.LastQuotaErrorCode, s.now()); !ok {
+	officialOpenAI := account.Provider == domain.ProviderOpenAICompatible && openaibilling.SupportsURL(credentials.Compatible.BaseURL)
+	if promotionalChat {
+		billing := credentials.Compatible.OpenAIBilling
+		if !officialOpenAI || billing == nil || billing.AdminKey == "" || !billing.Valid() {
 			return nil, retryUnavailable, false
+		}
+	}
+	if officialOpenAI && (promotionalChat || s.promotionalAPIFallback && route.Pool.Provider == domain.ProviderMixed) {
+		budget, ok := openaibilling.PromotionalBudget(account.QuotaSnapshot, account.QuotaCheckedAt, account.LastQuotaErrorCode, s.now())
+		if !ok {
+			return nil, retryUnavailable, false
+		}
+		if promotionalChat {
+			billing := credentials.Compatible.OpenAIBilling
+			if budget.Granted != billing.GrantAmount || budget.ExpiresAt != billing.GrantExpiresAt || budget.GrantStartAt != billing.GrantStartAt {
+				return nil, retryUnavailable, false
+			}
 		}
 	}
 	if account.Provider == domain.ProviderAntigravity && time.Until(credentials.Antigravity.ExpiresAt) <= time.Minute {
@@ -462,6 +485,11 @@ func (s *Server) attemptAccount(r *http.Request, route domain.KeyRoute, request 
 		}
 		retry, complete := s.evaluateProviderError(r.Context(), account.ID, err)
 		return nil, retry, complete
+	}
+	if promotionalChat && promotionalCreditsRejected(response.Response) {
+		drainAndClose(response.Response)
+		_ = s.store.SetProviderUsageAllowed(r.Context(), account.ID, false)
+		return nil, retryRateLimit, false
 	}
 	if !isAuthenticationStatus(account.Provider, response.StatusCode) {
 		return s.evaluateResponse(r.Context(), route.Key.ID, account.ID, response)
