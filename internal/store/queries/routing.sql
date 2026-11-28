@@ -14,9 +14,20 @@ SET name = sqlc.arg(name), updated_at = now()
 WHERE id = sqlc.arg(id);
 
 -- name: ListPools :many
-SELECT id, name, provider, created_at, updated_at
+SELECT id, name, provider, chat_credits, created_at, updated_at
 FROM pools
 ORDER BY created_at;
+
+-- name: ConfigurePoolChatCredits :execrows
+UPDATE pools
+SET chat_credits = sqlc.arg(route), updated_at = now()
+WHERE id = sqlc.arg(id);
+
+-- name: SetPoolChatCreditsEnabled :execrows
+UPDATE pools
+SET chat_credits = jsonb_set(chat_credits, '{enabled}', to_jsonb(sqlc.arg(enabled)::boolean)),
+    updated_at = now()
+WHERE id = sqlc.arg(id) AND chat_credits IS NOT NULL;
 
 -- name: ListPoolAccounts :many
 SELECT pool_id, provider_account_id, weight, priority, enabled
@@ -120,7 +131,7 @@ SELECT
     k.rate_limit, k.expires_at AS key_expires_at, k.revoked_at, k.last_used_at,
     k.created_at AS key_created_at,
     p.id AS pool_id, p.name AS pool_name, p.provider AS pool_provider,
-    p.created_at AS pool_created_at, p.updated_at AS pool_updated_at,
+    p.created_at AS pool_created_at, p.updated_at AS pool_updated_at, p.chat_credits,
     a.id AS account_id, a.provider AS account_provider, a.credential_type,
     a.display_name, a.credential_ciphertext, a.credential_version, a.status,
     a.fast_mode_enabled, a.health_status, a.quota_snapshot, a.quota_checked_at,

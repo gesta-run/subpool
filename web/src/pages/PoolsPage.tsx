@@ -110,6 +110,7 @@ interface ManagePoolDialogProps {
   saving: boolean
   selected: string[]
   onAttach: () => void
+  onToggleChatCredits: (enabled: boolean) => void
   onClose: () => void
   onNameChange: (value: string) => void
   onSaveName: () => void
@@ -121,6 +122,16 @@ function ManagePoolDialog(props: ManagePoolDialogProps) {
     <div className="form-stack">
       <div className="field"><label htmlFor="manage-pool-name">Pool name <span aria-hidden="true">*</span></label><input id="manage-pool-name" value={props.name} onChange={(event) => props.onNameChange(event.target.value)} /></div>
       <div className="form-actions form-actions--compact"><button className="button button--secondary" type="button" disabled={props.saving} onClick={props.onSaveName}>{props.saving ? <><Spinner /> Saving…</> : 'Save name'}</button></div>
+      {props.pool.chat_credits ? (
+        <div className="pool-policy-note">
+          <label>
+            <input type="checkbox" role="switch" checked={props.pool.chat_credits.enabled} disabled={props.saving}
+              onChange={(event) => props.onToggleChatCredits(event.target.checked)} />
+            {' '}Prefer OpenAI promotional credits
+          </label>
+          <span>Requests use the existing pool when promotional credits are unavailable.</span>
+        </div>
+      ) : null}
       <div className="member-list" aria-label="Current pool members">
         <span className="member-list__label">Current members</span>
         {props.pool.accounts?.length ? props.pool.accounts.map((membership) => {
@@ -239,6 +250,19 @@ export function PoolsPage() {
     })
   }
 
+  async function toggleChatCredits(enabled: boolean) {
+    if (!managePool?.chat_credits) return
+    const pool = managePool
+    await runSaving(async () => {
+      await request(`/api/v1/pools/${pool.id}/chat-credits`, {
+        method: 'PATCH',
+        body: JSON.stringify({ enabled }),
+      })
+      setManagePool((current) => current?.id === pool.id ? { ...current, chat_credits: { enabled } } : current)
+      await reload()
+    })
+  }
+
   async function savePoolSettings() {
     if (!managePool) return
     if (!manageName.trim()) {
@@ -261,7 +285,7 @@ export function PoolsPage() {
     <section aria-labelledby="pools-heading">
       <PoolsContent pools={visiblePools} loading={pageLoading} loadError={loadError} actionError={actionError} modalOpen={showCreate || Boolean(managePool)} accountTotal={accountTotal} onCreate={openCreate} onReload={() => { void reload(); void accounts.reload() }} onManage={(pool) => { setActionError(''); setManagePool(pool); setManageName(pool.name); setAttachAccountIDs([]) }} />
       {showCreate ? <CreatePoolDialog accounts={activeAccounts} accountsError={accounts.error} accountsLoading={accounts.loading} actionError={actionError} createAccountsError={createAccountsError} createNameError={createNameError} name={name} saving={saving} selected={createAccountIDs} onClose={() => setShowCreate(false)} onGoToAccounts={() => { setShowCreate(false); window.location.hash = '#/accounts' }} onNameChange={setName} onNameBlur={() => setNameTouched(true)} onReloadAccounts={() => void accounts.reload()} onSelect={(accountID, selected) => setAccountSelected(setCreateAccountIDs, accountID, selected)} onSubmit={() => void createPool()} /> : null}
-      {managePool ? <ManagePoolDialog pool={managePool} accounts={accounts.items} candidates={activeAccounts.filter((account) => !managePool.accounts?.some((membership) => membership.provider_account_id === account.id))} actionError={actionError} name={manageName} saving={saving} selected={attachAccountIDs} onAttach={() => void attachAccounts()} onClose={() => setManagePool(null)} onNameChange={setManageName} onSaveName={() => void savePoolSettings()} onSelect={(accountID, selected) => setAccountSelected(setAttachAccountIDs, accountID, selected)} /> : null}
+      {managePool ? <ManagePoolDialog pool={managePool} accounts={accounts.items} candidates={activeAccounts.filter((account) => !managePool.accounts?.some((membership) => membership.provider_account_id === account.id))} actionError={actionError} name={manageName} saving={saving} selected={attachAccountIDs} onAttach={() => void attachAccounts()} onToggleChatCredits={(enabled) => void toggleChatCredits(enabled)} onClose={() => setManagePool(null)} onNameChange={setManageName} onSaveName={() => void savePoolSettings()} onSelect={(accountID, selected) => setAccountSelected(setAttachAccountIDs, accountID, selected)} /> : null}
     </section>
   )
 }

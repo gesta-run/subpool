@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -55,7 +56,7 @@ func (p *Postgres) ListPools(ctx context.Context) ([]domain.Pool, error) {
 	for _, row := range rows {
 		poolIndexes[row.ID] = len(pools)
 		pools = append(pools, domain.Pool{
-			ID: row.ID, Name: row.Name, Provider: row.Provider,
+			ID: row.ID, Name: row.Name, Provider: row.Provider, ChatCredits: decodeChatCredits(row.ChatCredits),
 			CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time,
 		})
 	}
@@ -217,7 +218,7 @@ func (p *Postgres) ResolveAPIKey(ctx context.Context, digest []byte) (domain.Key
 			Scopes: row.Scopes, RateLimit: int(row.RateLimit), ExpiresAt: optionalTime(row.KeyExpiresAt),
 			RevokedAt: optionalTime(row.RevokedAt), LastUsedAt: optionalTime(row.LastUsedAt), CreatedAt: row.KeyCreatedAt.Time,
 		},
-		Pool: domain.Pool{ID: row.PoolID, Name: row.PoolName, Provider: row.PoolProvider, CreatedAt: row.PoolCreatedAt.Time, UpdatedAt: row.PoolUpdatedAt.Time},
+		Pool: domain.Pool{ID: row.PoolID, Name: row.PoolName, Provider: row.PoolProvider, ChatCredits: decodeChatCredits(row.ChatCredits), CreatedAt: row.PoolCreatedAt.Time, UpdatedAt: row.PoolUpdatedAt.Time},
 		Account: routeAccount(row.AccountID, row.AccountProvider, row.CredentialType, row.DisplayName,
 			row.CredentialCiphertext, row.CredentialVersion, row.Status, row.FastModeEnabled, row.HealthStatus,
 			row.QuotaSnapshot, row.QuotaCheckedAt, row.LastQuotaErrorCode, row.CooldownUntil,
@@ -476,4 +477,24 @@ func wrapDB(action string, err error) error {
 		return ErrConflict
 	}
 	return fmt.Errorf("%s: %w", action, err)
+}
+
+func decodeChatCredits(raw []byte) *domain.ChatCreditRoute {
+	var route *domain.ChatCreditRoute
+	_ = json.Unmarshal(raw, &route)
+	return route
+}
+
+func (p *Postgres) ConfigurePoolChatCredits(ctx context.Context, poolID string, route domain.ChatCreditRoute) error {
+	raw, err := json.Marshal(route)
+	if err != nil {
+		return err
+	}
+	affected, err := p.queries.ConfigurePoolChatCredits(ctx, storedb.ConfigurePoolChatCreditsParams{ID: poolID, Route: raw})
+	return wrapMutation("configure pool chat credits", affected, err)
+}
+
+func (p *Postgres) SetPoolChatCreditsEnabled(ctx context.Context, poolID string, enabled bool) error {
+	affected, err := p.queries.SetPoolChatCreditsEnabled(ctx, storedb.SetPoolChatCreditsEnabledParams{ID: poolID, Enabled: enabled})
+	return wrapMutation("toggle pool chat credits", affected, err)
 }

@@ -49,6 +49,8 @@ type Store interface {
 
 	CreatePool(context.Context, domain.Pool) error
 	UpdatePool(context.Context, domain.Pool) error
+	ConfigurePoolChatCredits(context.Context, string, domain.ChatCreditRoute) error
+	SetPoolChatCreditsEnabled(context.Context, string, bool) error
 	ListPools(context.Context) ([]domain.Pool, error)
 	AddPoolAccount(context.Context, domain.PoolAccount) error
 

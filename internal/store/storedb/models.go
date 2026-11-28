@@ -134,11 +134,12 @@ type GlobalSetting struct {
 }
 
 type Pool struct {
-	ID        string
-	Name      string
-	Provider  string
-	CreatedAt pgtype.Timestamptz
-	UpdatedAt pgtype.Timestamptz
+	ID          string
+	Name        string
+	Provider    string
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+	ChatCredits []byte
 }
 
 type PoolAccount struct {
