@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-func TestEmailShowsRealDollarBalanceAndLabelsStaleAuthorization(t *testing.T) {
+func TestEmailShowsGrantCapacityAndLabelsStaleAuthorization(t *testing.T) {
 	// All values are illustrative and unrelated to live accounts.
 	now := time.Unix(1800000000, 0)
 	account := Account{Name: "Example API", CheckedAt: now, Snapshot: []byte(`{"plan_type":"openai_api_credits","balance":{"remaining_usd":37.5,"granted_usd":50,"used_usd":12.5,"expires_at":1800001000}}`)}
@@ -21,7 +21,7 @@ func TestEmailShowsRealDollarBalanceAndLabelsStaleAuthorization(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, body := range []string{m.HTML, m.Text} {
-			if !strings.Contains(body, "$37.50") || !strings.Contains(body, "Credits expire") || !strings.Contains(body, "Updated") {
+			if !strings.Contains(body, "75%") || !strings.Contains(body, "$37.50 of $50.00 granted") || !strings.Contains(body, "Credits expire") || !strings.Contains(body, "Updated") {
 				t.Fatal("balance details missing")
 			}
 			if stale && !strings.Contains(body, "Billing refresh failed · Reconnect billing · Last known balance") {
@@ -31,16 +31,16 @@ func TestEmailShowsRealDollarBalanceAndLabelsStaleAuthorization(t *testing.T) {
 				t.Fatal("successful billing refresh not reported")
 			}
 		}
-		if !r.Rows[0].HideBar {
-			t.Fatal("dollar balance rendered as percentage")
+		if r.Rows[0].HideBar || r.Rows[0].Bar != 75 {
+			t.Fatal("grant percentage bar missing")
 		}
 	}
 	account.QuotaError = ""
 	account.CheckedAt = now
 	account.Snapshot = []byte(`{"plan_type":"openai_api_credits","balance":{"remaining_usd":0}}`)
 	r := NewReport(fixtureConfig(), []Account{account}, now, now, now, false, 0)
-	if r.Rows[0].Remaining != "$0.00" {
-		t.Fatal("zero balance treated as unknown")
+	if r.Rows[0].Remaining != "$0.00" || !r.Rows[0].HideBar {
+		t.Fatal("a snapshot without a grant total should show only its dollar value")
 	}
 }
 
@@ -103,7 +103,7 @@ func TestExhaustedGrantBalanceIsNotReportedAsAvailable(t *testing.T) {
 	account := Account{Status: "exhausted", CheckedAt: now}
 	for _, tc := range []struct{ snapshot, remaining, status string }{
 		{`{"plan_type":"openai_api_credits","balance":{"remaining_usd":37.5,"estimated":true}}`, "Unavailable", "Balance verification required"},
-		{`{"plan_type":"openai_api_credits","balance":{"remaining_usd":37.5,"estimated":true},"grant_depleted_at":1800199990}`, "$0.00", "Credit Grants verified"},
+		{`{"plan_type":"openai_api_credits","balance":{"remaining_usd":37.5,"estimated":true},"grant_depleted_at":1800199990}`, "0%", "Credit Grants verified"},
 	} {
 		account.Snapshot = []byte(tc.snapshot)
 		row := Row{}

@@ -198,13 +198,23 @@ function billingDate(seconds: number) {
   return new Date(seconds * 1000).toLocaleString('en-US', { timeZone: 'Asia/Shanghai', year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) + ' · Beijing time'
 }
 
+function APIGrantMeter({ accountName, remaining, label }: { accountName: string; remaining: number; label: string }) {
+  const rounded = Math.round(remaining * 10) / 10
+  const percent = rounded === 0 && remaining > 0 ? '<0.1%' : rounded === 100 && remaining < 100 ? '>99.9%' : `${rounded}%`
+  return <>
+    <span className="capacity__heading"><span className="capacity__label"><strong>{percent}</strong> {label}</span></span>
+    <div role="progressbar" aria-label={`${accountName} API credits remaining`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={remaining}><i style={{ width: `${remaining}%` }} /></div>
+  </>
+}
+
 function OpenAIBalance({ account }: { account: ProviderAccount }) {
   const balance = account.quota_snapshot?.balance
   if (!balance || !Number.isFinite(balance.remaining_usd)) return <div className="subscription-summary__empty"><strong>{account.quota_authorized ? 'Balance unavailable' : 'Balance not connected'}</strong></div>
   const depletedAt = account.quota_snapshot?.grant_depleted_at
   if (depletedAt && depletedAt > 0) {
     return <div className="capacity">
-      <span><strong>$0.00</strong> · Credit Grants verified</span>
+      <APIGrantMeter accountName={account.display_name} remaining={0} label="API credits remaining" />
+      <small>$0.00 · Credit Grants verified</small>
       <small>{billingDate(depletedAt)}</small>
     </div>
   }
@@ -216,9 +226,13 @@ function OpenAIBalance({ account }: { account: ProviderAccount }) {
     </div>
   }
   const stale = !account.quota_authorized || Boolean(account.last_quota_error_code) || !hasFreshBillingBalance(account)
+  const label = stale ? balance.estimated ? 'last known estimate' : 'last known API credits' : balance.estimated ? 'estimated API credits remaining' : 'API credits remaining'
+  const showMeter = Number.isFinite(balance.granted_usd) && balance.granted_usd > 0
+    && balance.remaining_usd >= 0 && balance.remaining_usd <= balance.granted_usd && !balance.paid_available_usd
+  const remaining = `$${balance.remaining_usd.toFixed(2)}`
   return <div className="capacity">
-    <span><strong>${balance.remaining_usd.toFixed(2)}</strong> {balance.estimated ? stale ? 'last known estimate' : 'estimated API credits' : stale ? 'last known API credits' : 'API credits remaining'}</span>
-    <small>${balance.used_usd.toFixed(2)} {balance.estimated ? 'reported cost' : 'used'} / ${balance.granted_usd.toFixed(2)} granted</small>
+    {showMeter ? <APIGrantMeter accountName={account.display_name} remaining={balance.remaining_usd / balance.granted_usd * 100} label={label} /> : <span><strong>{remaining}</strong> {label}</span>}
+    <small>{showMeter ? `${remaining} of $${balance.granted_usd.toFixed(2)} granted` : `$${balance.used_usd.toFixed(2)} ${balance.estimated ? 'reported cost' : 'used'} / $${balance.granted_usd.toFixed(2)} granted`}</small>
     {balance.estimated ? <small>{balance.usage_through ? `Costs through ${billingDate(balance.usage_through)}` : 'No cost records reported yet'}</small> : null}
     <small>{balance.expires_at ? `Credits expire ${billingDate(balance.expires_at)}` : 'Credit expiry not reported'}</small>
   </div>
