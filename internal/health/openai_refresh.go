@@ -10,12 +10,16 @@ import (
 	"github.com/gesta-run/subpool/internal/provider/openaibilling"
 )
 
+const (
+	billingRequestSpacing = time.Minute
+	maxBillingBackoff     = 4 * time.Hour
+)
+
 type billingPoll struct {
 	identity        [32]byte
 	retryAt         time.Time
 	nextScheduledAt time.Time
-	failures        int
-	inFlight        bool
+	backoff         time.Duration
 }
 
 func billingIdentity(credentials openaibilling.Credentials) [32]byte {
@@ -28,25 +32,28 @@ func billingIdentity(credentials openaibilling.Credentials) [32]byte {
 func (c *Checker) claimBillingPoll(account domain.ProviderAccount, credentials openaibilling.Credentials, force bool) bool {
 	c.billingMu.Lock()
 	defer c.billingMu.Unlock()
-	if c.billingPolls == nil {
-		c.billingPolls = make(map[string]billingPoll)
+	now := c.now()
+	if c.billingInFlight || now.Before(c.nextBillingRequestAt) {
+		return false
 	}
 	identity := billingIdentity(credentials)
 	poll := c.billingPolls[account.ID]
 	if poll.identity != identity {
 		poll = billingPoll{identity: identity}
 	}
-	now := c.now()
-	if poll.inFlight || now.Before(poll.retryAt) || (!force && now.Before(poll.nextScheduledAt)) {
+	if now.Before(poll.retryAt) || (!force && now.Before(poll.nextScheduledAt)) {
 		return false
 	}
 	if !force && account.LastQuotaErrorCode == "" && account.QuotaCheckedAt != nil && !account.QuotaCheckedAt.After(now) && now.Sub(*account.QuotaCheckedAt) < openaibilling.RefreshInterval {
 		var snapshot openaibilling.Snapshot
-		if json.Unmarshal(account.QuotaSnapshot, &snapshot) == nil && snapshot.PlanType == openaibilling.PlanType && snapshot.Balance.Estimated && (snapshot.Balance.ExpiresAt == 0 || snapshot.Balance.ExpiresAt > now.Unix()) {
+		if json.Unmarshal(account.QuotaSnapshot, &snapshot) == nil && snapshot.PlanType == openaibilling.PlanType && (snapshot.Balance.ExpiresAt == 0 || snapshot.Balance.ExpiresAt > now.Unix()) {
 			return false
 		}
 	}
-	poll.inFlight = true
+	if c.billingPolls == nil {
+		c.billingPolls = make(map[string]billingPoll)
+	}
+	c.billingInFlight = true
 	c.billingPolls[account.ID] = poll
 	return true
 }
@@ -58,28 +65,20 @@ func (c *Checker) finishBillingPoll(accountID string, credentials openaibilling.
 	if poll.identity != billingIdentity(credentials) {
 		return
 	}
-	poll.inFlight = false
+	now := c.now()
+	c.billingInFlight = false
+	c.nextBillingRequestAt = now.Add(billingRequestSpacing)
 	var limited *openaibilling.RateLimitError
 	if errors.As(err, &limited) {
-		poll.failures++
-		delay := time.Minute
-		for i := 1; i < poll.failures && delay < openaibilling.RefreshInterval; i++ {
-			delay *= 2
-		}
-		if delay > openaibilling.RefreshInterval {
-			delay = openaibilling.RefreshInterval
-		}
-		if limited.RetryAfter > delay {
-			delay = limited.RetryAfter
-		}
-		poll.retryAt = c.now().Add(delay)
+		poll.backoff = min(max(poll.backoff*2, openaibilling.RefreshInterval), maxBillingBackoff)
+		poll.retryAt = now.Add(max(poll.backoff, limited.RetryAfter))
 	} else {
-		poll.failures = 0
+		poll.backoff = 0
 		poll.retryAt = time.Time{}
 		if err == nil {
 			// A successful Costs request may leave the quota snapshot
 			// unchanged when the reported costs are behind the saved balance.
-			poll.nextScheduledAt = c.now().Add(openaibilling.RefreshInterval)
+			poll.nextScheduledAt = now.Add(openaibilling.RefreshInterval)
 		}
 	}
 	c.billingPolls[accountID] = poll

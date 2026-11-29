@@ -66,9 +66,12 @@ type Checker struct {
 	openaiBalance OpenAIBalance
 	antigravity   AntigravityModels
 	refresher     credential.AccountRefresher
-	billingMu     sync.Mutex
-	billingPolls  map[string]billingPoll
 	now           func() time.Time
+
+	billingMu            sync.Mutex
+	billingPolls         map[string]billingPoll
+	billingInFlight      bool
+	nextBillingRequestAt time.Time
 }
 
 func NewChecker(st store.Store, cipher Cipher, codexUsage CodexUsage, compatible CompatibleModels, copilotCredits ...CopilotCredits) *Checker {

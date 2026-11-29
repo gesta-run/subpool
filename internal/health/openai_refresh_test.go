@@ -47,7 +47,7 @@ func TestBillingRateLimitBackoffRespectsServerAndCredentialChanges(t *testing.T)
 	c.now = func() time.Time { return now }
 	account := domain.ProviderAccount{ID: "example", LastQuotaErrorCode: "quota_probe_rate_limited"}
 	credentials := pollingCredentials()
-	for _, delay := range []time.Duration{time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 16 * time.Minute, 30 * time.Minute, 30 * time.Minute} {
+	for _, delay := range []time.Duration{30 * time.Minute, time.Hour, 2 * time.Hour, 4 * time.Hour, 4 * time.Hour} {
 		if !c.claimBillingPoll(account, credentials, false) {
 			t.Fatal("due poll was skipped")
 		}
@@ -60,8 +60,8 @@ func TestBillingRateLimitBackoffRespectsServerAndCredentialChanges(t *testing.T)
 	if !c.claimBillingPoll(account, credentials, false) {
 		t.Fatal("backoff never recovered")
 	}
-	c.finishBillingPoll(account.ID, credentials, &openaibilling.RateLimitError{RetryAfter: 2 * time.Hour})
-	now = now.Add(time.Hour)
+	c.finishBillingPoll(account.ID, credentials, &openaibilling.RateLimitError{RetryAfter: 6 * time.Hour})
+	now = now.Add(5 * time.Hour)
 	if c.claimBillingPoll(account, credentials, true) {
 		t.Fatal("Retry-After was ignored")
 	}
@@ -70,8 +70,48 @@ func TestBillingRateLimitBackoffRespectsServerAndCredentialChanges(t *testing.T)
 		t.Fatal("replaced credentials inherited the old backoff")
 	}
 	c.finishBillingPoll(account.ID, credentials, nil)
-	if c.billingPolls[account.ID].failures != 0 {
+	if c.billingPolls[account.ID].backoff != 0 {
 		t.Fatal("successful refresh did not reset backoff")
+	}
+}
+
+func TestBillingAccountsRecoverAutomaticallyWithoutSharingTheirBackoff(t *testing.T) {
+	now := time.Unix(1800200000, 0)
+	checker := NewChecker(nil, nil, nil, nil)
+	checker.now = func() time.Time { return now }
+	checker.openaiBalance = balanceProbe{err: &openaibilling.RateLimitError{Code: "rate_limit_exceeded"}}
+	first := pollingCredentials()
+	second := first
+	second.OrganizationID = "org-another-example"
+	second.AdminKey = "sk-admin-another-example"
+	firstAccount := domain.ProviderAccount{ID: "first"}
+	secondAccount := domain.ProviderAccount{ID: "second"}
+	check := func(account domain.ProviderAccount, credentials *openaibilling.Credentials) Result {
+		return checker.openAIQuota(context.Background(), openaicompat.Credentials{OpenAIBilling: credentials}, account, false)
+	}
+
+	if result := check(firstAccount, &first); result.QuotaErrorCode != "quota_probe_rate_limited" {
+		t.Fatal("first request did not report rate limiting")
+	}
+	if result := check(secondAccount, &second); !result.QuotaSkipped {
+		t.Fatal("a second account made a burst request")
+	}
+	now = now.Add(billingRequestSpacing)
+	if result := check(secondAccount, &second); result.QuotaErrorCode != "quota_probe_rate_limited" {
+		t.Fatal("a rate limit for the first organization blocked another organization's turn")
+	}
+	if result := check(firstAccount, &first); !result.QuotaSkipped {
+		t.Fatal("a scheduled check bypassed the first organization's backoff")
+	}
+
+	checker.openaiBalance = balanceProbe{}
+	now = now.Add(openaibilling.RefreshInterval - billingRequestSpacing)
+	if result := check(firstAccount, &first); result.QuotaSkipped || result.QuotaErrorCode != "" || len(result.QuotaSnapshot) == 0 {
+		t.Fatal("first organization did not recover with the saved Admin key")
+	}
+	now = now.Add(billingRequestSpacing)
+	if result := check(secondAccount, &second); result.QuotaSkipped || result.QuotaErrorCode != "" || len(result.QuotaSnapshot) == 0 {
+		t.Fatal("second organization did not recover with the saved Admin key")
 	}
 }
 
@@ -83,7 +123,11 @@ func TestConcurrentBillingPollsShareOneRequest(t *testing.T) {
 		group.Add(1)
 		go func() {
 			defer group.Done()
-			results <- c.claimBillingPoll(domain.ProviderAccount{ID: "example"}, pollingCredentials(), true)
+			id := "first"
+			if i%2 == 0 {
+				id = "second"
+			}
+			results <- c.claimBillingPoll(domain.ProviderAccount{ID: id}, pollingCredentials(), true)
 		}()
 	}
 	group.Wait()
@@ -138,7 +182,7 @@ func TestScheduledBillingReadsSavedQuotaBeforePolling(t *testing.T) {
 	checked := now.Add(-20 * time.Minute)
 	credentials := pollingCredentials()
 	raw, _ := json.Marshal(openaicompat.Credentials{BaseURL: "https://api.openai.com/v1", APIKey: "example", OpenAIBilling: &credentials})
-	snapshot := json.RawMessage(`{"plan_type":"openai_api_credits","balance":{"estimated":true,"remaining_usd":37.5}}`)
+	snapshot := json.RawMessage(`{"plan_type":"openai_api_credits","balance":{"remaining_usd":37.5}}`)
 	st := &scheduledBillingStore{quotaFailureStore{account: domain.ProviderAccount{ID: "example", Provider: domain.ProviderOpenAICompatible, Status: domain.AccountActive, QuotaCheckedAt: &checked, QuotaSnapshot: snapshot}}}
 	c := NewChecker(st, testCipher{plaintext: raw}, nil, testCompatible{status: 200})
 	c.now = func() time.Time { return now }
@@ -211,6 +255,7 @@ func TestExhaustedCostsEstimateChecksCreditGrants(t *testing.T) {
 			}
 			if tc.verified {
 				account.QuotaSnapshot = result.QuotaSnapshot
+				now = now.Add(billingRequestSpacing)
 				c.openAIQuota(context.Background(), openaicompat.Credentials{OpenAIBilling: &credentials}, account, true)
 				if len(probe.calls) != 3 {
 					t.Fatal("a verified grant triggered another dashboard query")
@@ -218,6 +263,7 @@ func TestExhaustedCostsEstimateChecksCreditGrants(t *testing.T) {
 				credentials.GrantStartAt = credentials.GrantExpiresAt
 				credentials.GrantExpiresAt += int64((24 * time.Hour).Seconds())
 				account.Status = domain.AccountActive
+				now = now.Add(billingRequestSpacing)
 				renewed := c.openAIQuota(context.Background(), openaicompat.Credentials{OpenAIBilling: &credentials}, account, true)
 				var next openaibilling.Snapshot
 				if err := json.Unmarshal(renewed.QuotaSnapshot, &next); err != nil || next.GrantDepletedAt != 0 {
@@ -282,6 +328,7 @@ func TestLaggingCostsStillRespectsScheduledRefreshInterval(t *testing.T) {
 	if len(probe.calls) != 2 {
 		t.Fatal("the scheduled refresh did not resume after the billing interval")
 	}
+	now = now.Add(billingRequestSpacing)
 	c.openAIQuota(context.Background(), credentialsForCheck, account, true)
 	if len(probe.calls) != 3 {
 		t.Fatal("manual refresh did not bypass the ordinary scheduling interval")
