@@ -195,7 +195,7 @@ func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !validScopes(request.Scopes) {
-		writeError(w, http.StatusBadRequest, "scopes may contain only *, responses, chat_completions, or models")
+		writeError(w, http.StatusBadRequest, "scopes must be openai_promotional_chat alone, or a list of *, responses, chat_completions, or models")
 		return
 	}
 	plain, digest, hint, err := s.keys.Generate()
@@ -513,6 +513,9 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 }
 
 func validScopes(scopes []string) bool {
+	if len(scopes) == 1 && scopes[0] == domain.ScopeOpenAIPromotionalChat {
+		return true
+	}
 	for _, scope := range scopes {
 		if scope != "*" && scope != "responses" && scope != "chat_completions" && scope != "models" {
 			return false

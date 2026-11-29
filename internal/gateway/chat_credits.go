@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 
 	"github.com/gesta-run/subpool/internal/adapter"
@@ -19,9 +20,17 @@ const chatRouteHeader = "X-Subpool-Chat-Route"
 // A successful selection uses the existing provider adapter and usage observer.
 // The underlying pool binding is kept for the fallback request.
 func (s *Server) callWithPromotionalCredits(w http.ResponseWriter, r *http.Request, route domain.KeyRoute, request adapter.Request) (*adapter.Response, bool) {
+	requirePromotion := slices.Contains(route.Key.Scopes, domain.ScopeOpenAIPromotionalChat)
+	fallback := func() (*adapter.Response, bool) {
+		if requirePromotion {
+			writeOpenAIError(w, http.StatusServiceUnavailable, "OpenAI promotional credits are unavailable", "subpool_promotional_credits_unavailable")
+			return nil, false
+		}
+		return s.call(w, r, route, request, "")
+	}
 	policy := route.Pool.ChatCredits
 	if policy == nil || !policy.Enabled || policy.Models[request.Model] == "" {
-		return s.call(w, r, route, request, "")
+		return fallback()
 	}
 	promotionalRequest, err := translatePromotionalRequest(request, policy.Models[request.Model])
 	if err != nil {
@@ -63,7 +72,7 @@ func (s *Server) callWithPromotionalCredits(w http.ResponseWriter, r *http.Reque
 			return nil, false
 		}
 	}
-	return s.call(w, r, route, request, "")
+	return fallback()
 }
 
 func translatePromotionalRequest(request adapter.Request, model string) (adapter.Request, error) {

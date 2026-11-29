@@ -67,6 +67,8 @@ func (p *creditChatProvider) ChatCompletions(_ context.Context, body []byte, _ h
 func TestChatCreditRouting(t *testing.T) {
 	for _, test := range []struct {
 		name      string
+		promoOnly bool
+		unmapped  bool
 		enabled   bool
 		expired   bool
 		stale     bool
@@ -79,6 +81,11 @@ func TestChatCreditRouting(t *testing.T) {
 		{name: "skips expired credits", enabled: true, expired: true, want: []string{"bailian"}},
 		{name: "skips stale credits", enabled: true, stale: true, want: []string{"bailian"}},
 		{name: "switch off", want: []string{"bailian"}},
+		{name: "grant only succeeds", promoOnly: true, enabled: true, want: []string{"earlier"}},
+		{name: "grant only stops after both rejections", promoOnly: true, enabled: true, exhausted: map[string]bool{"earlier": true, "later": true}, want: []string{"earlier", "later"}},
+		{name: "grant only stops at expiry", promoOnly: true, enabled: true, expired: true},
+		{name: "grant only stops on missing mapping", promoOnly: true, enabled: true, unmapped: true},
+		{name: "grant only stops when switch is off", promoOnly: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			server, fixture, _, key := newTestServer(t)
@@ -110,15 +117,29 @@ func TestChatCreditRouting(t *testing.T) {
 			}}
 			server.store = store
 			fixture.route.Pool.ChatCredits = &domain.ChatCreditRoute{Enabled: test.enabled, AccountIDs: []string{"later", "earlier"}, Models: map[string]string{"qwen-example": "gpt-example"}}
+			if test.promoOnly {
+				fixture.route.Key.Scopes = []string{domain.ScopeOpenAIPromotionalChat}
+			}
+			if test.unmapped {
+				fixture.route.Pool.ChatCredits.Models = nil
+			}
 			fixture.route.Pool.Provider = domain.ProviderOpenAICompatible
 			fixture.route.Account = makeAccount("bailian", "https://example.test/v1", expiry)
 			provider := &creditChatProvider{t: t, exhausted: test.exhausted}
 			server.compatible = provider
 			response := serveGateway(t, server, key, "/v1/chat/completions", `{"model":"qwen-example","messages":[],"max_tokens":15,"enable_thinking":false,"temperature":0,"response_format":{"type":"json_object"}}`)
-			if response.Code != 200 || !reflect.DeepEqual(provider.accounts, test.want) {
+			status := http.StatusOK
+			if test.promoOnly && (len(test.want) == 0 || len(test.exhausted) == len(test.want)) {
+				status = http.StatusServiceUnavailable
+			}
+			if response.Code != status || !reflect.DeepEqual(provider.accounts, test.want) {
 				t.Fatalf("status=%d body=%s attempts=%v want=%v", response.Code, response.Body.String(), provider.accounts, test.want)
 			}
-			if test.want[len(test.want)-1] == "bailian" {
+			if status == http.StatusServiceUnavailable {
+				if response.Header().Get(chatRouteHeader) != "" || !strings.Contains(response.Body.String(), "subpool_promotional_credits_unavailable") {
+					t.Fatalf("incorrect grant-only failure %s", response.Body.String())
+				}
+			} else if test.want[len(test.want)-1] == "bailian" {
 				if response.Header().Get(chatRouteHeader) != "" || !strings.Contains(response.Body.String(), `"model":"qwen-example"`) {
 					t.Fatalf("incorrect fallback response %s", response.Body.String())
 				}
@@ -147,5 +168,16 @@ func TestPromotionalStatelessResponsesPreservesToolHistory(t *testing.T) {
 	_ = json.Unmarshal(request.Body, &got)
 	if request.Model != "gpt-example" || !reflect.DeepEqual(got, want) {
 		t.Fatalf("unexpected Responses translation: %s", request.Body)
+	}
+}
+
+func TestPromotionalChatKeyCannotUseOtherEndpoints(t *testing.T) {
+	server, fixture, _, key := newTestServer(t)
+	fixture.route.Key.Scopes = []string{domain.ScopeOpenAIPromotionalChat}
+	for _, path := range []string{"/v1/responses", "/v1/responses/compact", "/v1/images/generations", "/v1/images/edits"} {
+		response := serveGateway(t, server, key, path, `{"model":"example"}`)
+		if response.Code != http.StatusForbidden {
+			t.Fatalf("%s: %d %s", path, response.Code, response.Body.String())
+		}
 	}
 }
