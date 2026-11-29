@@ -21,7 +21,7 @@ func (c *Checker) openAIQuota(ctx context.Context, credentials openaicompat.Cred
 		result.QuotaErrorCode = "quota_authorization_required"
 		return result
 	}
-	if credentials.OpenAIBilling.AdminKey != "" && !c.claimBillingPoll(account, *credentials.OpenAIBilling, force) {
+	if !c.claimBillingPoll(ctx, account, force) {
 		result.QuotaSkipped = true
 		return result
 	}
@@ -30,9 +30,7 @@ func (c *Checker) openAIQuota(ctx context.Context, credentials openaicompat.Cred
 		client = openaibilling.NewClient(nil)
 	}
 	snapshot, err := client.Usage(ctx, *credentials.OpenAIBilling)
-	if credentials.OpenAIBilling.AdminKey != "" {
-		defer c.finishBillingPoll(account.ID, *credentials.OpenAIBilling, err)
-	}
+	defer c.finishBillingPoll(ctx, account.ID, err)
 	if err != nil {
 		// Billing errors never include credential headers or upstream response bodies.
 		slog.Warn("OpenAI balance read failed", "error", err)

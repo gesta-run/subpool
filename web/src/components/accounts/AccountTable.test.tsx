@@ -350,8 +350,8 @@ describe('AccountTable health states', () => {
 })
 
 describe('OpenAI API balance', () => {
-  it('keeps a normally cached estimate fresh without changing its timestamp', () => {
-    renderTable({ ...baseAccount, provider: 'openai_compatible', credential_type: 'api_key', quota_provider: 'openai_api_credits', quota_authorized: true, quota_checked_at: new Date(Date.now() - 35 * 60 * 1000).toISOString(), quota_snapshot: { plan_type: 'openai_api_credits', balance: { remaining_usd: 37.5, used_usd: 12.5, granted_usd: 50, paid_available_usd: 0, estimated: true } } })
+  it('keeps a normally cached estimate fresh between the two daily checks', () => {
+    renderTable({ ...baseAccount, provider: 'openai_compatible', credential_type: 'api_key', quota_provider: 'openai_api_credits', quota_authorized: true, quota_checked_at: new Date(Date.now() - 15 * 60 * 60 * 1000).toISOString(), quota_snapshot: { plan_type: 'openai_api_credits', balance: { remaining_usd: 37.5, used_usd: 12.5, granted_usd: 50, paid_available_usd: 0, estimated: true } } })
     expect(screen.getByText('estimated API credits remaining')).toBeInTheDocument()
     expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '75')
     expect(screen.getByText('Billing refresh succeeded')).toBeInTheDocument()
@@ -375,7 +375,7 @@ describe('OpenAI API balance', () => {
   })
 
   it('marks a stale balance as failed even when no upstream error was saved', () => {
-    renderTable({ ...baseAccount, provider: 'openai_compatible', credential_type: 'api_key', quota_provider: 'openai_api_credits', quota_authorized: true, quota_checked_at: new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString(), quota_snapshot: { plan_type: 'openai_api_credits', balance: { remaining_usd: 37.5, used_usd: 12.5, granted_usd: 50, paid_available_usd: 0 } } })
+    renderTable({ ...baseAccount, provider: 'openai_compatible', credential_type: 'api_key', quota_provider: 'openai_api_credits', quota_authorized: true, quota_checked_at: new Date(Date.now() - 17 * 60 * 60 * 1000).toISOString(), quota_snapshot: { plan_type: 'openai_api_credits', balance: { remaining_usd: 37.5, used_usd: 12.5, granted_usd: 50, paid_available_usd: 0 } } })
     expect(screen.getByText('Billing refresh failed').closest('.quota-authorization')).toHaveClass('quota-authorization--attention')
     expect(screen.getByText('last known API credits')).toBeInTheDocument()
   })

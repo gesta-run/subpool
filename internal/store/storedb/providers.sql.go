@@ -11,6 +11,30 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const claimOpenAIBillingPoll = `-- name: ClaimOpenAIBillingPoll :execrows
+UPDATE provider_accounts SET
+    openai_billing_slot_at = COALESCE($1::timestamptz, openai_billing_slot_at)
+WHERE id = $2
+  AND status <> 'disabled'
+  AND (openai_billing_retry_at IS NULL OR openai_billing_retry_at <= $3)
+  AND ($1::timestamptz IS NULL OR openai_billing_slot_at IS NULL
+       OR openai_billing_slot_at < $1)
+`
+
+type ClaimOpenAIBillingPollParams struct {
+	SlotAt    pgtype.Timestamptz
+	ID        string
+	CheckedAt pgtype.Timestamptz
+}
+
+func (q *Queries) ClaimOpenAIBillingPoll(ctx context.Context, arg ClaimOpenAIBillingPollParams) (int64, error) {
+	result, err := q.db.Exec(ctx, claimOpenAIBillingPoll, arg.SlotAt, arg.ID, arg.CheckedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const claimProviderHealthChecks = `-- name: ClaimProviderHealthChecks :many
 WITH due AS (
     SELECT candidate.id FROM provider_accounts candidate
@@ -162,6 +186,21 @@ func (q *Queries) CreateProviderAccount(ctx context.Context, arg CreateProviderA
 		arg.ConsecutiveHealthFailures,
 		arg.NextHealthCheckAt,
 	)
+	return err
+}
+
+const deferOpenAIBillingPoll = `-- name: DeferOpenAIBillingPoll :exec
+UPDATE provider_accounts SET openai_billing_retry_at = GREATEST(openai_billing_retry_at, $1)
+WHERE id = $2
+`
+
+type DeferOpenAIBillingPollParams struct {
+	RetryAt pgtype.Timestamptz
+	ID      string
+}
+
+func (q *Queries) DeferOpenAIBillingPoll(ctx context.Context, arg DeferOpenAIBillingPollParams) error {
+	_, err := q.db.Exec(ctx, deferOpenAIBillingPoll, arg.RetryAt, arg.ID)
 	return err
 }
 

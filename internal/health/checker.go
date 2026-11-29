@@ -69,7 +69,6 @@ type Checker struct {
 	now           func() time.Time
 
 	billingMu            sync.Mutex
-	billingPolls         map[string]billingPoll
 	billingInFlight      bool
 	nextBillingRequestAt time.Time
 }

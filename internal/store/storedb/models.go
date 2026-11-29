@@ -177,6 +177,8 @@ type ProviderAccount struct {
 	FastModeEnabled                 bool
 	QuotaCheckedAt                  pgtype.Timestamptz
 	LastQuotaErrorCode              *string
+	OpenaiBillingSlotAt             pgtype.Timestamptz
+	OpenaiBillingRetryAt            pgtype.Timestamptz
 }
 
 type ProviderRequestEvent struct {

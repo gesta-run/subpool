@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gesta-run/subpool/internal/provider/openaibilling"
 )
 
 func TestEmailShowsGrantCapacityAndLabelsStaleAuthorization(t *testing.T) {
@@ -71,7 +73,7 @@ func TestEstimatedBalanceIsLabeledInBothEmailFormats(t *testing.T) {
 
 func TestCostsPollingCadenceAndRateLimitAreReportedTruthfully(t *testing.T) {
 	now := time.Unix(1800200000, 0)
-	account := Account{Name: "Example API", CheckedAt: now.Add(-35 * time.Minute), Snapshot: []byte(`{"plan_type":"openai_api_credits","balance":{"remaining_usd":37.5,"estimated":true}}`)}
+	account := Account{Name: "Example API", CheckedAt: now.Add(-15 * time.Hour), Snapshot: []byte(`{"plan_type":"openai_api_credits","balance":{"remaining_usd":37.5,"estimated":true}}`)}
 	row := Row{}
 	fillOpenAIBalance(&row, account, now, time.UTC)
 	if row.BalanceStatus != "Billing refresh succeeded" {
@@ -90,7 +92,7 @@ func TestCostsPollingCadenceAndRateLimitAreReportedTruthfully(t *testing.T) {
 		t.Fatal("rate limit was hidden or the last estimate was dropped")
 	}
 	account.QuotaError = ""
-	account.CheckedAt = now.Add(-3 * time.Hour)
+	account.CheckedAt = now.Add(-openaibilling.SnapshotFreshFor - time.Minute)
 	row = Row{}
 	fillOpenAIBalance(&row, account, now, time.UTC)
 	if row.BalanceStatus != "Billing refresh failed · Last known balance" {
