@@ -24,8 +24,11 @@ func TestEmailShowsRealDollarBalanceAndLabelsStaleAuthorization(t *testing.T) {
 			if !strings.Contains(body, "$37.50") || !strings.Contains(body, "Credits expire") || !strings.Contains(body, "Updated") {
 				t.Fatal("balance details missing")
 			}
-			if stale && !strings.Contains(body, "Last known balance; reconnect billing") {
+			if stale && !strings.Contains(body, "Billing refresh failed · Reconnect billing · Last known balance") {
 				t.Fatal("stale amount presented as current")
+			}
+			if !stale && !strings.Contains(body, "Billing refresh succeeded") {
+				t.Fatal("successful billing refresh not reported")
 			}
 		}
 		if !r.Rows[0].HideBar {
@@ -71,26 +74,26 @@ func TestCostsPollingCadenceAndRateLimitAreReportedTruthfully(t *testing.T) {
 	account := Account{Name: "Example API", CheckedAt: now.Add(-35 * time.Minute), Snapshot: []byte(`{"plan_type":"openai_api_credits","balance":{"remaining_usd":37.5,"estimated":true}}`)}
 	row := Row{}
 	fillOpenAIBalance(&row, account, now, time.UTC)
-	if row.BalanceStatus != "" {
+	if row.BalanceStatus != "Billing refresh succeeded" {
 		t.Fatal("normal Costs polling interval reported as refresh failure")
 	}
 	account.QuotaError = "quota_probe_rate_limited"
 	row = Row{}
 	fillOpenAIBalance(&row, account, now, time.UTC)
-	if row.BalanceStatus != "" || row.Remaining != "$37.50" {
-		t.Fatal("transient rate limit warned before the grace period")
+	if row.BalanceStatus != "Billing refresh failed · OpenAI rate limit (429) · Last known balance" || row.Remaining != "$37.50" {
+		t.Fatal("transient rate limit did not report a failed refresh with the last known balance")
 	}
 	account.CheckedAt = now.Add(-2*time.Hour - time.Second)
 	row = Row{}
 	fillOpenAIBalance(&row, account, now, time.UTC)
-	if !strings.Contains(row.BalanceStatus, "rate limit") || !strings.Contains(row.BalanceStatus, "last estimate") || row.Remaining != "$37.50" {
+	if row.BalanceStatus != "Billing refresh failed · OpenAI rate limit (429) · Last known balance" || row.Remaining != "$37.50" {
 		t.Fatal("rate limit was hidden or the last estimate was dropped")
 	}
 	account.QuotaError = ""
 	account.CheckedAt = now.Add(-3 * time.Hour)
 	row = Row{}
 	fillOpenAIBalance(&row, account, now, time.UTC)
-	if row.BalanceStatus != "Last known balance; update pending" {
+	if row.BalanceStatus != "Billing refresh failed · Last known balance" {
 		t.Fatal("stale data was presented as fresh")
 	}
 }
@@ -99,7 +102,7 @@ func TestExhaustedGrantBalanceIsNotReportedAsAvailable(t *testing.T) {
 	now := time.Unix(1800200000, 0)
 	account := Account{Status: "exhausted", CheckedAt: now}
 	for _, tc := range []struct{ snapshot, remaining, status string }{
-		{`{"plan_type":"openai_api_credits","balance":{"remaining_usd":37.5,"estimated":true}}`, "Unavailable", "Balance verification pending"},
+		{`{"plan_type":"openai_api_credits","balance":{"remaining_usd":37.5,"estimated":true}}`, "Unavailable", "Balance verification required"},
 		{`{"plan_type":"openai_api_credits","balance":{"remaining_usd":37.5,"estimated":true},"grant_depleted_at":1800199990}`, "$0.00", "Credit Grants verified"},
 	} {
 		account.Snapshot = []byte(tc.snapshot)

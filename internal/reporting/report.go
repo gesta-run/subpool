@@ -247,7 +247,21 @@ func fillOpenAIBalance(row *Row, a Account, now time.Time, location *time.Locati
 	}
 	row.HideBar = true
 	if snapshot.Balance == nil || snapshot.Balance.Remaining == nil || a.CheckedAt.IsZero() || a.CheckedAt.After(now.Add(time.Minute)) {
+		row.Reset = "Billing refresh failed"
 		return true
+	}
+	row.BalanceStatus = "Billing refresh succeeded"
+	switch a.QuotaError {
+	case "":
+		if now.Sub(a.CheckedAt) > openaibilling.SnapshotFreshFor {
+			row.BalanceStatus = "Billing refresh failed · Last known balance"
+		}
+	case "quota_probe_rate_limited":
+		row.BalanceStatus = "Billing refresh failed · OpenAI rate limit (429) · Last known balance"
+	case "quota_authorization_expired", "quota_authorization_required":
+		row.BalanceStatus = "Billing refresh failed · Reconnect billing · Last known balance"
+	default:
+		row.BalanceStatus = "Billing refresh failed · Last known balance"
 	}
 	row.Remaining = fmt.Sprintf("$%.2f", *snapshot.Balance.Remaining)
 	row.BalanceEstimated = snapshot.Balance.Estimated
@@ -269,7 +283,7 @@ func fillOpenAIBalance(row *Row, a Account, now time.Time, location *time.Locati
 	if a.Status == domain.AccountExhausted && snapshot.Balance.Estimated && *snapshot.Balance.Remaining > 0 {
 		row.Remaining = "Unavailable"
 		row.BalanceUpdated = "API quota unavailable"
-		row.BalanceStatus = "Balance verification pending"
+		row.BalanceStatus = "Billing refresh failed · Balance verification required"
 		row.BalanceEstimated = false
 		row.BalanceStatus += fmt.Sprintf(" · Previous Costs estimate $%.2f", *snapshot.Balance.Remaining)
 		if snapshot.Balance.UsageThrough > 0 {
@@ -282,22 +296,6 @@ func fillOpenAIBalance(row *Row, a Account, now time.Time, location *time.Locati
 		row.BalanceUpdated = "Estimated · " + row.BalanceUpdated
 		if snapshot.Balance.UsageThrough > 0 {
 			row.BalanceUpdated += " · Costs through " + time.Unix(snapshot.Balance.UsageThrough, 0).In(location).Format("2006-01-02 · 15:04")
-		}
-	}
-	fresh := freshQuota(a.CheckedAt, now)
-	if snapshot.Balance.Estimated {
-		fresh = !a.CheckedAt.After(now.Add(time.Minute)) && now.Sub(a.CheckedAt) <= openaibilling.SnapshotFreshFor
-	}
-	transientRateLimit := snapshot.Balance.Estimated && a.QuotaError == "quota_probe_rate_limited"
-	if !fresh || (a.QuotaError != "" && !transientRateLimit) {
-		row.BalanceStatus = "Last known balance; refresh unavailable"
-		if a.QuotaError == "quota_probe_rate_limited" {
-			row.BalanceStatus = "Refresh delayed by OpenAI rate limit; showing last estimate"
-		} else if a.QuotaError == "" {
-			row.BalanceStatus = "Last known balance; update pending"
-		}
-		if a.QuotaError == "quota_authorization_expired" || a.QuotaError == "quota_authorization_required" {
-			row.BalanceStatus = "Last known balance; reconnect billing"
 		}
 	}
 	return true

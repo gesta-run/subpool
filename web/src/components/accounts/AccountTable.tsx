@@ -148,30 +148,46 @@ export function AccountTable({ accounts, busyID, resetBusyID, resetStates, onMod
   </table></div>
 }
 
-function billingNeedsAttention(account: ProviderAccount) {
-  if (!account.quota_authorized) return true
-  const error = account.last_quota_error_code
-  if (error && error !== 'quota_probe_rate_limited') return true
-  const balance = account.quota_snapshot?.balance
-  if (!balance || !Number.isFinite(balance.remaining_usd)) return Boolean(error)
+function hasFreshBillingBalance(account: ProviderAccount) {
+  if (!Number.isFinite(account.quota_snapshot?.balance?.remaining_usd) || needsGrantVerification(account)) return false
   const checked = Date.parse(account.quota_checked_at || '')
   const now = Date.now()
-  return !Number.isFinite(checked) || checked > now + 60_000 || now - checked > 2 * 60 * 60 * 1000
+  return Number.isFinite(checked) && checked <= now + 60_000 && now - checked <= 2 * 60 * 60 * 1000
+}
+
+function needsGrantVerification(account: ProviderAccount) {
+  const balance = account.quota_snapshot?.balance
+  return account.status === 'exhausted' && !(account.quota_snapshot?.grant_depleted_at || 0)
+    && Boolean(balance?.estimated && balance.remaining_usd > 0)
 }
 
 function BailianQuotaStatus({ account, busy, onAuthorize }: { account: ProviderAccount; busy: boolean; onAuthorize?: (account: ProviderAccount) => void }) {
   const billing = account.quota_provider === 'openai_api_credits'
   const error = account.last_quota_error_code
   const rateLimited = billing && error === 'quota_probe_rate_limited'
-  const message = error === 'quota_authorization_required' ? 'Quota authorization required' : error === 'quota_authorization_expired' ? account.quota_authorization_method === 'costs' ? 'Admin authorization rejected; check the key and Costs read access' : 'Browser authorization expired; sign in again' : error === 'quota_permission_denied' ? 'Grant Token Plan access to this console identity in Bailian' : error ? account.quota_snapshot ? 'Quota refresh failed; showing last known usage' : 'Quota refresh failed' : ''
-  const attention = billing ? billingNeedsAttention(account) : Boolean(error) || !account.quota_authorized
-  const label = error === 'quota_authorization_expired' ? account.quota_authorization_method === 'costs' ? 'Authorization rejected' : 'Authorization expired' : error === 'quota_permission_denied' ? 'Permission required' : error === 'quota_authorization_required' || !account.quota_authorized ? 'Authorization required' : error ? 'Quota refresh failed' : billing ? 'Billing connected' : 'Quota connected'
-  return <div className={`reset-credit quota-authorization${attention ? ' quota-authorization--attention' : ''}`}>
+  const authorized = Boolean(account.quota_authorized)
+  const fresh = billing && hasFreshBillingBalance(account)
+  const failed = Boolean(error) || !authorized || (billing && !fresh)
+  const recentRateLimit = rateLimited && authorized && fresh
+  const attention = failed && !recentRateLimit
+  const authorizationError = error === 'quota_authorization_expired'
+  const expiredMessage = account.quota_authorization_method === 'costs' ? 'Admin authorization rejected; check the key and Costs read access' : 'Browser authorization expired; sign in again'
+  const quotaLabel = authorizationError ? 'Authorization expired' : error === 'quota_permission_denied' ? 'Permission required' : error === 'quota_authorization_required' || !authorized ? 'Authorization required' : error ? 'Quota refresh failed' : 'Quota connected'
+  const quotaMessage = error === 'quota_authorization_required' ? 'Quota authorization required' : authorizationError ? expiredMessage : error === 'quota_permission_denied' ? 'Grant Token Plan access to this console identity in Bailian' : error ? account.quota_snapshot ? 'Quota refresh failed; showing last known usage' : 'Quota refresh failed' : ''
+  const billingMessage = authorizationError ? expiredMessage
+    : !authorized || error === 'quota_authorization_required' ? 'Connect billing to refresh the balance'
+    : rateLimited ? 'OpenAI rate limit (429)'
+    : failed && account.quota_checked_at ? 'Showing the last known balance'
+    : ''
+  const label = billing ? failed ? 'Billing refresh failed' : 'Billing refresh succeeded' : quotaLabel
+  const message = billing ? billingMessage : quotaMessage
+  const indicator = attention ? ' quota-authorization--attention' : recentRateLimit ? ' quota-authorization--muted' : ''
+  return <div className={`reset-credit quota-authorization${indicator}`}>
     <div className="reset-credit__action">
       <div className="reset-credit__summary"><i aria-hidden="true" /><span className="reset-credit__copy">
-        <strong>{billing && !attention ? 'Billing connected' : rateLimited || (billing && !error && attention) ? 'Billing refresh delayed' : label}</strong>
-        {billing && !attention ? null : rateLimited ? <small>OpenAI billing rate limit; retrying automatically and showing the last estimate</small> : billing && !error && attention ? <small>Balance refresh overdue; showing the last estimate</small> : message ? <small>{message}</small> : null}
-        {account.quota_checked_at ? <small>Updated {lastCheckedLabel(account.quota_checked_at)}</small> : null}
+        <strong>{label}</strong>
+        {message ? <small>{message}</small> : null}
+        {account.quota_checked_at ? <small>{billing && failed ? 'Last updated' : 'Updated'} {lastCheckedLabel(account.quota_checked_at)}</small> : null}
       </span></div>
       {onAuthorize ? <button className="reset-credit__button" type="button" disabled={busy} onClick={() => onAuthorize(account)}>{billing ? account.quota_authorized ? 'Manage billing' : 'Connect billing' : account.quota_authorized ? 'Manage quota' : 'Connect quota'}</button> : null}
     </div>
@@ -184,7 +200,7 @@ function billingDate(seconds: number) {
 
 function OpenAIBalance({ account }: { account: ProviderAccount }) {
   const balance = account.quota_snapshot?.balance
-  if (!balance || !Number.isFinite(balance.remaining_usd)) return <div className="subscription-summary__empty"><strong>{account.quota_authorized ? 'Balance unavailable' : 'Balance not connected'}</strong><small>Connect billing authorization to read API credits</small></div>
+  if (!balance || !Number.isFinite(balance.remaining_usd)) return <div className="subscription-summary__empty"><strong>{account.quota_authorized ? 'Balance unavailable' : 'Balance not connected'}</strong></div>
   const depletedAt = account.quota_snapshot?.grant_depleted_at
   if (depletedAt && depletedAt > 0) {
     return <div className="capacity">
@@ -192,14 +208,14 @@ function OpenAIBalance({ account }: { account: ProviderAccount }) {
       <small>{billingDate(depletedAt)}</small>
     </div>
   }
-  if (account.status === 'exhausted' && balance.estimated && balance.remaining_usd > 0) {
+  if (needsGrantVerification(account)) {
     return <div className="capacity">
       <span><strong>API quota unavailable</strong></span>
-      <small>Balance verification pending</small>
+      <small>Verify the balance in Credit Grants</small>
       <small>Previous Costs estimate: ${balance.remaining_usd.toFixed(2)}{balance.usage_through ? ` · Costs through ${billingDate(balance.usage_through)}` : ''}</small>
     </div>
   }
-  const stale = billingNeedsAttention(account)
+  const stale = !account.quota_authorized || Boolean(account.last_quota_error_code) || !hasFreshBillingBalance(account)
   return <div className="capacity">
     <span><strong>${balance.remaining_usd.toFixed(2)}</strong> {balance.estimated ? stale ? 'last known estimate' : 'estimated API credits' : stale ? 'last known API credits' : 'API credits remaining'}</span>
     <small>${balance.used_usd.toFixed(2)} {balance.estimated ? 'reported cost' : 'used'} / ${balance.granted_usd.toFixed(2)} granted</small>

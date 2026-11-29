@@ -89,6 +89,7 @@
 .quota-authorization .reset-credit__copy strong { white-space: normal; overflow-wrap: anywhere; }
 .quota-authorization .reset-credit__copy small { overflow-wrap: anywhere; }
 .quota-authorization--attention .reset-credit__summary > i { background: var(--amber); }
+.quota-authorization--muted .reset-credit__summary > i { background: var(--ink-muted); }
 .quota-authorization-details { margin: 0; display: grid; gap: 16px; }
 .quota-authorization-details > div { display: grid; gap: 6px; }
 .quota-authorization-details dt { color: var(--ink-muted); font-size: 12px; }
