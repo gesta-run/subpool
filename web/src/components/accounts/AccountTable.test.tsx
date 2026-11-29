@@ -350,88 +350,53 @@ describe('AccountTable health states', () => {
 })
 
 describe('OpenAI API balance', () => {
-  it('keeps a normally cached estimate fresh between the two daily checks', () => {
-    renderTable({ ...baseAccount, provider: 'openai_compatible', credential_type: 'api_key', quota_provider: 'openai_api_credits', quota_authorized: true, quota_checked_at: new Date(Date.now() - 15 * 60 * 60 * 1000).toISOString(), quota_snapshot: { plan_type: 'openai_api_credits', balance: { remaining_usd: 37.5, used_usd: 12.5, granted_usd: 50, paid_available_usd: 0, estimated: true } } })
-    expect(screen.getByText('estimated API credits remaining')).toBeInTheDocument()
-    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '75')
-    expect(screen.getByText('Billing refresh succeeded')).toBeInTheDocument()
-    expect(screen.queryByText('last known estimate')).not.toBeInTheDocument()
-  })
-
-  it.each([30, 120, 121])('warns about rate limits only after the last success is over two hours old (%i minutes)', (age) => {
-    renderTable({ ...baseAccount, provider: 'openai_compatible', credential_type: 'api_key', quota_provider: 'openai_api_credits', quota_authorized: true, quota_checked_at: new Date(Date.now() - age * 60 * 1000 + 1000).toISOString(), last_quota_error_code: 'quota_probe_rate_limited', quota_snapshot: { plan_type: 'openai_api_credits', balance: { remaining_usd: 37.5, used_usd: 12.5, granted_usd: 50, paid_available_usd: 0, estimated: true } } })
-    const status = screen.getByText('Billing refresh failed').closest('.quota-authorization')
-    if (age > 120) {
-      expect(status).toHaveClass('quota-authorization--attention')
-    } else {
-      expect(status).toHaveClass('quota-authorization--muted')
-      expect(status).not.toHaveClass('quota-authorization--attention')
-    }
-    expect(screen.getByText('last known estimate')).toBeInTheDocument()
-    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '75')
-    expect(screen.getByText('OpenAI rate limit (429)')).toBeInTheDocument()
-    expect(screen.getByText(/^Last updated /)).toBeInTheDocument()
-    expect(screen.getByText('Routing enabled')).toBeInTheDocument()
-  })
-
-  it('marks a stale balance as failed even when no upstream error was saved', () => {
-    renderTable({ ...baseAccount, provider: 'openai_compatible', credential_type: 'api_key', quota_provider: 'openai_api_credits', quota_authorized: true, quota_checked_at: new Date(Date.now() - 17 * 60 * 60 * 1000).toISOString(), quota_snapshot: { plan_type: 'openai_api_credits', balance: { remaining_usd: 37.5, used_usd: 12.5, granted_usd: 50, paid_available_usd: 0 } } })
-    expect(screen.getByText('Billing refresh failed').closest('.quota-authorization')).toHaveClass('quota-authorization--attention')
-    expect(screen.getByText('last known API credits')).toBeInTheDocument()
-  })
-
-  it('shows dollars and billing expiry, and labels expired authorization without disabling model routing', () => {
-    // Illustrative values only.
-    renderTable({ ...baseAccount, provider: 'openai_compatible', credential_type: 'api_key', quota_provider: 'openai_api_credits', quota_authorized: true, last_quota_error_code: 'quota_authorization_expired', quota_snapshot: { plan_type: 'openai_api_credits', balance: { remaining_usd: 37.5, used_usd: 12.5, granted_usd: 50, paid_available_usd: 0, expires_at: 1900000000 } } }, {}, { onQuotaAuthorize: vi.fn() })
-    expect(screen.getByText('$37.50 of $50.00 granted')).toBeInTheDocument()
-    expect(screen.getByText('Billing refresh failed')).toBeInTheDocument()
-    expect(screen.getByText('Browser authorization expired; sign in again')).toBeInTheDocument()
-    expect(screen.getByText('last known API credits')).toBeInTheDocument()
-    expect(screen.getByText(/Credits expire.*Beijing time/)).toBeInTheDocument()
-    expect(screen.getByText('Routing enabled')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Manage billing' })).toBeInTheDocument()
-    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '75')
-  })
-
-  it('offers billing connection for an unconnected API account', () => {
-    renderTable({ ...baseAccount, provider: 'openai_compatible', credential_type: 'api_key', quota_provider: 'openai_api_credits', quota_snapshot: null, quota_authorized: false }, {}, { onQuotaAuthorize: vi.fn() })
-    expect(screen.getByText('Balance not connected')).toBeInTheDocument()
-    expect(screen.getByText('Billing refresh failed')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Connect billing' })).toBeInTheDocument()
-  })
-
-  it('does not derive a percentage without a known grant total', () => {
-    renderTable({ ...baseAccount, provider: 'openai_compatible', credential_type: 'api_key', quota_provider: 'openai_api_credits', quota_authorized: true, quota_snapshot: { plan_type: 'openai_api_credits', balance: { remaining_usd: 37.5, used_usd: 0, granted_usd: 0, paid_available_usd: 0 } } })
-    expect(screen.getByText('$37.50')).toBeInTheDocument()
-    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
-  })
-})
-
-it('labels Costs API estimates and reports the cost cutoff independently of refresh time', () => {
- renderTable({...baseAccount, provider:'openai_compatible',credential_type:'api_key',quota_provider:'openai_api_credits',quota_authorized:true,quota_authorization_method:'costs',quota_checked_at:new Date().toISOString(),quota_snapshot:{plan_type:'openai_api_credits',balance:{granted_usd:50,used_usd:12.5,remaining_usd:37.5,paid_available_usd:0,estimated:true,usage_through:1800172800}}}, {}, {onQuotaAuthorize:vi.fn()})
- expect(screen.getByText('estimated API credits remaining')).toBeInTheDocument()
- expect(screen.getByText(/Costs through.*Beijing time/)).toBeInTheDocument()
- expect(screen.queryByText(/Browser authorization expired/)).not.toBeInTheDocument()
-})
-
-it.each([false, true])('hides the previous Costs estimate after verification (verified: %s)', (verified) => {
-  renderTable({
-    ...baseAccount, status: 'exhausted', provider: 'openai_compatible', credential_type: 'api_key',
-    quota_provider: 'openai_api_credits', quota_authorized: true,
-    quota_snapshot: {
-      plan_type: 'openai_api_credits',
-      grant_depleted_at: verified ? 1800200000 : undefined,
-      balance: { granted_usd: 50, used_usd: 12.5, remaining_usd: 37.5, paid_available_usd: 0, estimated: true },
-    },
-  })
-  expect(screen.getByText(verified ? '0%' : 'API quota unavailable')).toBeInTheDocument()
-  expect(screen.getByText(verified ? /Credit Grants verified/ : /Verify the balance in Credit Grants/)).toBeInTheDocument()
-  if (verified) {
-    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0')
-    expect(screen.queryByText(/Previous Costs estimate/)).not.toBeInTheDocument()
-  } else {
-    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
-    expect(screen.getByText(/Previous Costs estimate: \$37\.50/)).toBeInTheDocument()
+  const account: ProviderAccount = {
+    ...baseAccount, provider: 'openai_compatible', credential_type: 'api_key', quota_provider: 'openai_api_credits',
+    quota_authorized: true, quota_checked_at: '2025-01-15T01:00:00Z',
+    quota_snapshot: { plan_type: 'openai_api_credits', balance: {
+      remaining_usd: 37.5, used_usd: 12.5, granted_usd: 50, paid_available_usd: 0, expires_at: 1900000000,
+    } },
   }
-  expect(screen.queryByText('estimated API credits remaining')).not.toBeInTheDocument()
+
+  it.each(['', 'quota_probe_rate_limited', 'quota_authorization_expired'])('shows remaining percentage and the snapshot time (%s)', (error) => {
+    const onQuotaAuthorize = vi.fn()
+    renderTable({ ...account, last_quota_error_code: error }, {}, { onQuotaAuthorize })
+    expect(screen.getByText('API credits remaining')).toBeInTheDocument()
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '75')
+    expect(screen.getByText(/Last updated Jan 15, 2025, 09:00.*Beijing time/)).toBeInTheDocument()
+    expect(screen.getByText(/Credits expire.*Beijing time/)).toBeInTheDocument()
+    expect(screen.queryByText(/Billing refresh|429/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Manage billing' })).toBeInTheDocument()
+  })
+
+  it('labels estimates and only shows a dollar value when the grant total is unknown', () => {
+    renderTable({ ...account, quota_snapshot: { plan_type: 'openai_api_credits', balance: {
+      remaining_usd: 37.5, used_usd: 0, granted_usd: 0, paid_available_usd: 0, estimated: true,
+    } } })
+    expect(screen.getByText('$37.50')).toBeInTheDocument()
+    expect(screen.getByText('estimated API credits remaining')).toBeInTheDocument()
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+  })
+
+  it('offers billing connection when a balance is unavailable', () => {
+    renderTable({ ...account, quota_snapshot: null, quota_authorized: false }, {}, { onQuotaAuthorize: vi.fn() })
+    expect(screen.getByText('Balance unavailable')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Connect billing' })).toBeInTheDocument()
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+  })
+
+  it.each([false, true])('only shows zero for a verified depleted grant (%s)', (verified) => {
+    renderTable({ ...account, status: 'exhausted', quota_snapshot: {
+      plan_type: 'openai_api_credits', grant_depleted_at: verified ? Math.floor(Date.now() / 1000) - 60 : undefined,
+      balance: { granted_usd: 50, used_usd: 12.5, remaining_usd: 37.5, paid_available_usd: 0, estimated: true },
+    } })
+    if (verified) {
+      expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0')
+      expect(screen.getByText(/^Last updated /)).toBeInTheDocument()
+    } else {
+      expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+      expect(screen.getByText('Balance unavailable')).toBeInTheDocument()
+    }
+    expect(screen.queryByText('estimated API credits remaining')).not.toBeInTheDocument()
+  })
 })

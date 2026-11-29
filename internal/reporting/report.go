@@ -24,7 +24,6 @@ type EmployeeRow struct {
 
 type Account struct {
 	ID, Name, Email          string
-	QuotaError               string
 	Provider, CredentialType string
 	Status                   string
 	Employees                []Employee
@@ -42,7 +41,7 @@ type Row struct {
 	AICredits, ResetCredits, CreditExpiry   string
 	ExpirySoon                              bool
 	HideBar                                 bool
-	BalanceUpdated, BalanceStatus           string
+	BalanceUpdated                          string
 }
 type ResetResult struct {
 	Account, Outcome, Before, After, Detail string
@@ -241,33 +240,22 @@ func fillOpenAIBalance(row *Row, a Account, now time.Time, location *time.Locati
 			PaidAvailable float64  `json:"paid_available_usd"`
 			ExpiresAt     int64    `json:"expires_at"`
 			Estimated     bool     `json:"estimated"`
-			UsageThrough  int64    `json:"usage_through"`
 		} `json:"balance"`
 	}
 	if json.Unmarshal(a.Snapshot, &snapshot) != nil || snapshot.PlanType != openaibilling.PlanType {
 		return false
 	}
 	row.HideBar = true
-	if snapshot.Balance == nil || snapshot.Balance.Remaining == nil || a.CheckedAt.IsZero() || a.CheckedAt.After(now.Add(time.Minute)) {
-		row.Reset = "Billing refresh failed"
-		return true
+	row.Reset = ""
+	checkedAt := a.CheckedAt
+	if snapshot.GrantDepletedAt > 0 {
+		checkedAt = time.Unix(snapshot.GrantDepletedAt, 0)
 	}
-	row.BalanceStatus = "Billing refresh succeeded"
-	switch a.QuotaError {
-	case "":
-		if now.Sub(a.CheckedAt) > openaibilling.SnapshotFreshFor {
-			row.BalanceStatus = "Billing refresh failed · Last known balance"
-		}
-	case "quota_probe_rate_limited":
-		row.BalanceStatus = "Billing refresh failed · OpenAI rate limit (429) · Last known balance"
-	case "quota_authorization_expired", "quota_authorization_required":
-		row.BalanceStatus = "Billing refresh failed · Reconnect billing · Last known balance"
-	default:
-		row.BalanceStatus = "Billing refresh failed · Last known balance"
+	if snapshot.Balance == nil || snapshot.Balance.Remaining == nil || checkedAt.IsZero() || checkedAt.After(now.Add(time.Minute)) {
+		return true
 	}
 	row.Remaining = fmt.Sprintf("$%.2f", *snapshot.Balance.Remaining)
 	row.BalanceEstimated = snapshot.Balance.Estimated
-	row.Reset = "Credit expiry not reported"
 	if snapshot.Balance.ExpiresAt > 0 {
 		expiry := time.Unix(snapshot.Balance.ExpiresAt, 0)
 		if expiry.After(now) {
@@ -280,18 +268,12 @@ func fillOpenAIBalance(row *Row, a Account, now time.Time, location *time.Locati
 		row.Remaining = "0%"
 		row.HideBar = false
 		row.BalanceEstimated = false
-		row.BalanceUpdated = "Credit Grants verified " + time.Unix(snapshot.GrantDepletedAt, 0).In(location).Format("2006-01-02 · 15:04")
+		row.BalanceUpdated = "Last updated " + checkedAt.In(location).Format("2006-01-02 · 15:04")
 		return true
 	}
 	if a.Status == domain.AccountExhausted && snapshot.Balance.Estimated && *snapshot.Balance.Remaining > 0 {
 		row.Remaining = "Unavailable"
-		row.BalanceUpdated = "API quota unavailable"
-		row.BalanceStatus = "Billing refresh failed · Balance verification required"
 		row.BalanceEstimated = false
-		row.BalanceStatus += fmt.Sprintf(" · Previous Costs estimate $%.2f", *snapshot.Balance.Remaining)
-		if snapshot.Balance.UsageThrough > 0 {
-			row.BalanceStatus += " · Costs through " + time.Unix(snapshot.Balance.UsageThrough, 0).In(location).Format("2006-01-02 · 15:04")
-		}
 		return true
 	}
 	if remaining, granted := *snapshot.Balance.Remaining, snapshot.Balance.Granted; granted > 0 && remaining >= 0 && remaining <= granted && snapshot.Balance.PaidAvailable == 0 {
@@ -305,14 +287,10 @@ func fillOpenAIBalance(row *Row, a Account, now time.Time, location *time.Locati
 		}
 		row.Bar = int(math.Round(percent))
 		row.HideBar = false
-		row.Reset = fmt.Sprintf("$%.2f of $%.2f granted · %s", remaining, granted, row.Reset)
 	}
-	row.BalanceUpdated = "Updated " + a.CheckedAt.In(location).Format("2006-01-02 · 15:04")
+	row.BalanceUpdated = "Last updated " + checkedAt.In(location).Format("2006-01-02 · 15:04")
 	if snapshot.Balance.Estimated {
 		row.BalanceUpdated = "Estimated · " + row.BalanceUpdated
-		if snapshot.Balance.UsageThrough > 0 {
-			row.BalanceUpdated += " · Costs through " + time.Unix(snapshot.Balance.UsageThrough, 0).In(location).Format("2006-01-02 · 15:04")
-		}
 	}
 	return true
 }

@@ -4,43 +4,32 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/gesta-run/subpool/internal/provider/openaibilling"
 )
 
-func TestEmailShowsGrantCapacityAndLabelsStaleAuthorization(t *testing.T) {
-	// All values are illustrative and unrelated to live accounts.
+func TestEmailShowsGrantCapacityAndLastUpdate(t *testing.T) {
 	now := time.Unix(1800000000, 0)
-	account := Account{Name: "Example API", CheckedAt: now, Snapshot: []byte(`{"plan_type":"openai_api_credits","balance":{"remaining_usd":37.5,"granted_usd":50,"used_usd":12.5,"expires_at":1800001000}}`)}
-	for _, stale := range []bool{false, true} {
-		if stale {
-			account.QuotaError = "quota_authorization_expired"
-			account.CheckedAt = now.Add(-time.Hour)
+	savedAt := now.Add(-20 * time.Hour)
+	account := Account{Name: "Example API", CheckedAt: savedAt, Snapshot: []byte(`{"plan_type":"openai_api_credits","balance":{"remaining_usd":37.5,"granted_usd":50,"used_usd":12.5,"expires_at":1800001000}}`)}
+	r := NewReport(fixtureConfig(), []Account{account}, now.Add(-time.Hour), now, now, false, 0)
+	m, err := Render(fixtureConfig(), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asOf := "Last updated " + savedAt.In(fixtureConfig().Location).Format("2006-01-02 · 15:04")
+	for _, body := range []string{m.HTML, m.Text} {
+		if !strings.Contains(body, "75%") || !strings.Contains(body, "Credits expire") || !strings.Contains(body, asOf) {
+			t.Fatal("grant percentage or saved update time missing")
 		}
-		r := NewReport(fixtureConfig(), []Account{account}, now.Add(-time.Hour), now, now, false, 0)
-		m, err := Render(fixtureConfig(), r)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, body := range []string{m.HTML, m.Text} {
-			if !strings.Contains(body, "75%") || !strings.Contains(body, "$37.50 of $50.00 granted") || !strings.Contains(body, "Credits expire") || !strings.Contains(body, "Updated") {
-				t.Fatal("balance details missing")
-			}
-			if stale && !strings.Contains(body, "Billing refresh failed · Reconnect billing · Last known balance") {
-				t.Fatal("stale amount presented as current")
-			}
-			if !stale && !strings.Contains(body, "Billing refresh succeeded") {
-				t.Fatal("successful billing refresh not reported")
-			}
-		}
-		if r.Rows[0].HideBar || r.Rows[0].Bar != 75 {
-			t.Fatal("grant percentage bar missing")
+		if strings.Contains(body, "Billing refresh") {
+			t.Fatal("billing diagnostics appeared in the report")
 		}
 	}
-	account.QuotaError = ""
+	if r.Rows[0].HideBar || r.Rows[0].Bar != 75 {
+		t.Fatal("grant percentage bar missing")
+	}
 	account.CheckedAt = now
 	account.Snapshot = []byte(`{"plan_type":"openai_api_credits","balance":{"remaining_usd":0}}`)
-	r := NewReport(fixtureConfig(), []Account{account}, now, now, now, false, 0)
+	r = NewReport(fixtureConfig(), []Account{account}, now, now, now, false, 0)
 	if r.Rows[0].Remaining != "$0.00" || !r.Rows[0].HideBar {
 		t.Fatal("a snapshot without a grant total should show only its dollar value")
 	}
@@ -65,53 +54,23 @@ func TestEstimatedBalanceIsLabeledInBothEmailFormats(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, body := range []string{m.HTML, m.Text} {
-		if !strings.Contains(body, "Estimated") || !strings.Contains(body, "Costs through") || !strings.Contains(body, "$37.50") {
+		if !strings.Contains(body, "Estimated") || !strings.Contains(body, "Last updated") || !strings.Contains(body, "$37.50") {
 			t.Fatal("estimate source or amount missing")
 		}
-	}
-}
-
-func TestCostsPollingCadenceAndRateLimitAreReportedTruthfully(t *testing.T) {
-	now := time.Unix(1800200000, 0)
-	account := Account{Name: "Example API", CheckedAt: now.Add(-15 * time.Hour), Snapshot: []byte(`{"plan_type":"openai_api_credits","balance":{"remaining_usd":37.5,"estimated":true}}`)}
-	row := Row{}
-	fillOpenAIBalance(&row, account, now, time.UTC)
-	if row.BalanceStatus != "Billing refresh succeeded" {
-		t.Fatal("normal Costs polling interval reported as refresh failure")
-	}
-	account.QuotaError = "quota_probe_rate_limited"
-	row = Row{}
-	fillOpenAIBalance(&row, account, now, time.UTC)
-	if row.BalanceStatus != "Billing refresh failed · OpenAI rate limit (429) · Last known balance" || row.Remaining != "$37.50" {
-		t.Fatal("transient rate limit did not report a failed refresh with the last known balance")
-	}
-	account.CheckedAt = now.Add(-2*time.Hour - time.Second)
-	row = Row{}
-	fillOpenAIBalance(&row, account, now, time.UTC)
-	if row.BalanceStatus != "Billing refresh failed · OpenAI rate limit (429) · Last known balance" || row.Remaining != "$37.50" {
-		t.Fatal("rate limit was hidden or the last estimate was dropped")
-	}
-	account.QuotaError = ""
-	account.CheckedAt = now.Add(-openaibilling.SnapshotFreshFor - time.Minute)
-	row = Row{}
-	fillOpenAIBalance(&row, account, now, time.UTC)
-	if row.BalanceStatus != "Billing refresh failed · Last known balance" {
-		t.Fatal("stale data was presented as fresh")
 	}
 }
 
 func TestExhaustedGrantBalanceIsNotReportedAsAvailable(t *testing.T) {
 	now := time.Unix(1800200000, 0)
 	account := Account{Status: "exhausted", CheckedAt: now}
-	for _, tc := range []struct{ snapshot, remaining, status string }{
-		{`{"plan_type":"openai_api_credits","balance":{"remaining_usd":37.5,"estimated":true}}`, "Unavailable", "Balance verification required"},
-		{`{"plan_type":"openai_api_credits","balance":{"remaining_usd":37.5,"estimated":true},"grant_depleted_at":1800199990}`, "0%", "Credit Grants verified"},
+	for _, tc := range []struct{ snapshot, remaining string }{
+		{`{"plan_type":"openai_api_credits","balance":{"remaining_usd":37.5,"estimated":true}}`, "Unavailable"},
+		{`{"plan_type":"openai_api_credits","balance":{"remaining_usd":37.5,"estimated":true},"grant_depleted_at":1800199990}`, "0%"},
 	} {
 		account.Snapshot = []byte(tc.snapshot)
 		row := Row{}
 		if !fillOpenAIBalance(&row, account, now, time.UTC) || row.Remaining != tc.remaining ||
-			row.BalanceEstimated || !strings.Contains(row.BalanceUpdated+" "+row.BalanceStatus, tc.status) ||
-			strings.Contains(row.BalanceStatus, "Previous Costs estimate $37.50") != (tc.remaining == "Unavailable") {
+			row.BalanceEstimated || (row.BalanceUpdated == "") != (tc.remaining == "Unavailable") {
 			t.Fatalf("incorrect report for exhausted grant: %+v", row)
 		}
 	}

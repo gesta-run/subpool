@@ -141,18 +141,11 @@ export function AccountTable({ accounts, busyID, resetBusyID, resetStates, onMod
       return <tr key={account.id}>
         <td data-label="Account"><button className="account-detail-button" type="button" aria-label={`View supported models for ${account.display_name}`} onClick={() => onModels(account)}><span className="account-detail-button__avatar" aria-hidden="true">{account.display_name.trim().charAt(0).toUpperCase() || '?'}</span><span className="account-detail-button__copy"><span className="account-detail-button__title"><strong>{account.display_name}</strong><ChevronIcon /></span><small>{accountProviderLabel(account)}</small></span></button></td>
         <td data-label="Health"><div className="account-health"><span className={`status ${unavailable ? `status--${effectiveStatus}` : `status--health-${healthStatus}`}`}><i />{availabilityLabel}</span><small>{routingLabel}</small><small className="account-health__checked" title={account.last_checked_at ? new Date(account.last_checked_at).toLocaleString() : undefined}>{account.last_checked_at ? `Checked ${lastCheckedLabel(account.last_checked_at)}` : 'Not checked yet'}</small>{account.last_health_error_code ? <small className="health-error">{account.last_health_error_code.replaceAll('_', ' ')}</small> : null}</div></td>
-        <td data-label="Subscription and credits"><div className="subscription-summary">{account.quota_provider === 'openai_api_credits' ? <OpenAIBalance account={account} /> : account.provider === 'antigravity' ? <AntigravityQuota account={account} /> : copilotCredits ? <CopilotCreditsMeter accountName={account.display_name} credits={copilotCredits} quotaIsLastKnown={quotaIsLastKnown} /> : <>{hasLimitWindow ? <div className="subscription-capacities">{fiveHour ? <CapacityMeter accountName={account.display_name} label="5-hour" window={fiveHour} credits={!weekly ? codexCredits : undefined} usageBlocked={usageBlocked} quotaIsLastKnown={quotaIsLastKnown} /> : null}{weekly ? <CapacityMeter accountName={account.display_name} label="weekly" window={weekly} credits={codexCredits} usageBlocked={usageBlocked} quotaIsLastKnown={quotaIsLastKnown} /> : null}{monthly ? <CapacityMeter accountName={account.display_name} label="monthly" window={monthly} usageBlocked={usageBlocked} quotaIsLastKnown={quotaIsLastKnown} /> : null}</div> : null}{codexCredits && !hasLimitWindow ? <CodexCreditsBalance credits={codexCredits} quotaIsLastKnown={quotaIsLastKnown} /> : null}{codexCredits || isCodexSubscription ? <ResetCreditControl state={resetStates[account.id]} busy={busy} onRetry={() => onResetLoad(account)} onReset={(creditID) => onReset(account, creditID)} /> : null}{!hasLimitWindow && !codexCredits ? <div className="subscription-summary__empty"><strong>{account.quota_provider === 'bailian_token_plan' ? 'Token Plan quota unavailable' : account.credential_type === 'api_key' ? 'External API' : account.provider === 'copilot' ? 'Credits unavailable' : 'Usage unavailable'}</strong><small>{account.quota_provider === 'bailian_token_plan' ? 'Connect quota authorization to read usage' : account.credential_type === 'api_key' ? 'Quota is managed upstream' : account.provider === 'copilot' ? 'No AI credit quota reported' : 'No subscription quota reported'}</small></div> : null}</>}{account.quota_provider === 'bailian_token_plan' || account.quota_provider === 'openai_api_credits' ? <BailianQuotaStatus account={account} busy={busy} onAuthorize={onQuotaAuthorize} /> : null}</div></td>
+        <td data-label="Subscription and credits"><div className="subscription-summary">{account.quota_provider === 'openai_api_credits' ? <OpenAIBalance account={account} /> : account.provider === 'antigravity' ? <AntigravityQuota account={account} /> : copilotCredits ? <CopilotCreditsMeter accountName={account.display_name} credits={copilotCredits} quotaIsLastKnown={quotaIsLastKnown} /> : <>{hasLimitWindow ? <div className="subscription-capacities">{fiveHour ? <CapacityMeter accountName={account.display_name} label="5-hour" window={fiveHour} credits={!weekly ? codexCredits : undefined} usageBlocked={usageBlocked} quotaIsLastKnown={quotaIsLastKnown} /> : null}{weekly ? <CapacityMeter accountName={account.display_name} label="weekly" window={weekly} credits={codexCredits} usageBlocked={usageBlocked} quotaIsLastKnown={quotaIsLastKnown} /> : null}{monthly ? <CapacityMeter accountName={account.display_name} label="monthly" window={monthly} usageBlocked={usageBlocked} quotaIsLastKnown={quotaIsLastKnown} /> : null}</div> : null}{codexCredits && !hasLimitWindow ? <CodexCreditsBalance credits={codexCredits} quotaIsLastKnown={quotaIsLastKnown} /> : null}{codexCredits || isCodexSubscription ? <ResetCreditControl state={resetStates[account.id]} busy={busy} onRetry={() => onResetLoad(account)} onReset={(creditID) => onReset(account, creditID)} /> : null}{!hasLimitWindow && !codexCredits ? <div className="subscription-summary__empty"><strong>{account.quota_provider === 'bailian_token_plan' ? 'Token Plan quota unavailable' : account.credential_type === 'api_key' ? 'External API' : account.provider === 'copilot' ? 'Credits unavailable' : 'Usage unavailable'}</strong><small>{account.quota_provider === 'bailian_token_plan' ? 'Connect quota authorization to read usage' : account.credential_type === 'api_key' ? 'Quota is managed upstream' : account.provider === 'copilot' ? 'No AI credit quota reported' : 'No subscription quota reported'}</small></div> : null}</>}{account.quota_provider === 'bailian_token_plan' ? <BailianQuotaStatus account={account} busy={busy} onAuthorize={onQuotaAuthorize} /> : null}{account.quota_provider === 'openai_api_credits' && onQuotaAuthorize ? <button className="reset-credit__button" type="button" disabled={busy} onClick={() => onQuotaAuthorize(account)}>{account.quota_authorized ? 'Manage billing' : 'Connect billing'}</button> : null}</div></td>
         <td><div className="row-actions">{account.provider === 'codex' && account.credential_type !== 'api_key' ? <button className={`row-action-button ${account.fast_mode_enabled ? 'row-action-button--active' : ''}`} type="button" aria-label={`${account.fast_mode_enabled ? 'Disable' : 'Enable'} Fast mode for ${account.display_name}`} aria-pressed={Boolean(account.fast_mode_enabled)} title={account.fast_mode_enabled ? 'Disable Fast mode' : 'Enable Fast mode'} onClick={() => onFastMode(account)} disabled={busy}><FastIcon /></button> : null}<button className="row-action-button" type="button" aria-label={`${account.provider === 'codex' && account.credential_type !== 'api_key' ? 'Refresh credentials and quota' : account.provider === 'copilot' ? 'Refresh AI credits' : account.quota_provider === 'openai_api_credits' ? 'Refresh balance and health' : account.quota_provider === 'bailian_token_plan' ? 'Refresh quota and health' : 'Check health'} for ${account.display_name}`} title={account.provider === 'codex' && account.credential_type !== 'api_key' ? 'Refresh credentials and quota' : account.provider === 'copilot' ? 'Refresh AI credits' : account.quota_provider === 'openai_api_credits' ? 'Refresh balance and health' : account.quota_provider === 'bailian_token_plan' ? 'Refresh quota and health' : 'Check health'} onClick={() => onRefresh(account)} disabled={busy}>{busyID === account.id ? <Spinner /> : <RefreshIcon />}</button><button className="row-action-button" type="button" aria-label={`${account.status === 'disabled' ? 'Enable' : 'Disable'} ${account.display_name}`} title={account.status === 'disabled' ? 'Enable account' : 'Disable account'} onClick={() => onToggle(account)} disabled={busy}><PowerIcon /></button><button className="row-action-button row-action-button--danger" type="button" aria-label={`Remove ${account.display_name}`} title="Remove account" onClick={() => onRemove(account)} disabled={busy}><TrashIcon /></button></div></td>
       </tr>
     })}</tbody>
   </table></div>
-}
-
-function hasFreshBillingBalance(account: ProviderAccount) {
-  if (!Number.isFinite(account.quota_snapshot?.balance?.remaining_usd) || needsGrantVerification(account)) return false
-  const checked = Date.parse(account.quota_checked_at || '')
-  const now = Date.now()
-  return Number.isFinite(checked) && checked <= now + 60_000 && now - checked <= (16 * 60 + 15) * 60_000
 }
 
 function needsGrantVerification(account: ProviderAccount) {
@@ -162,35 +155,19 @@ function needsGrantVerification(account: ProviderAccount) {
 }
 
 function BailianQuotaStatus({ account, busy, onAuthorize }: { account: ProviderAccount; busy: boolean; onAuthorize?: (account: ProviderAccount) => void }) {
-  const billing = account.quota_provider === 'openai_api_credits'
   const error = account.last_quota_error_code
-  const rateLimited = billing && error === 'quota_probe_rate_limited'
   const authorized = Boolean(account.quota_authorized)
-  const fresh = billing && hasFreshBillingBalance(account)
-  const failed = Boolean(error) || !authorized || (billing && !fresh)
-  const recentRateLimit = rateLimited && authorized && fresh
-    && Date.now() - Date.parse(account.quota_checked_at || '') <= 2 * 60 * 60 * 1000
-  const attention = failed && !recentRateLimit
-  const authorizationError = error === 'quota_authorization_expired'
-  const expiredMessage = account.quota_authorization_method === 'costs' ? 'Admin authorization rejected; check the key and Costs read access' : 'Browser authorization expired; sign in again'
-  const quotaLabel = authorizationError ? 'Authorization expired' : error === 'quota_permission_denied' ? 'Permission required' : error === 'quota_authorization_required' || !authorized ? 'Authorization required' : error ? 'Quota refresh failed' : 'Quota connected'
-  const quotaMessage = error === 'quota_authorization_required' ? 'Quota authorization required' : authorizationError ? expiredMessage : error === 'quota_permission_denied' ? 'Grant Token Plan access to this console identity in Bailian' : error ? account.quota_snapshot ? 'Quota refresh failed; showing last known usage' : 'Quota refresh failed' : ''
-  const billingMessage = authorizationError ? expiredMessage
-    : !authorized || error === 'quota_authorization_required' ? 'Connect billing to refresh the balance'
-    : rateLimited ? 'OpenAI rate limit (429)'
-    : failed && account.quota_checked_at ? 'Showing the last known balance'
-    : ''
-  const label = billing ? failed ? 'Billing refresh failed' : 'Billing refresh succeeded' : quotaLabel
-  const message = billing ? billingMessage : quotaMessage
-  const indicator = attention ? ' quota-authorization--attention' : recentRateLimit ? ' quota-authorization--muted' : ''
+  const label = error === 'quota_authorization_expired' ? 'Authorization expired' : error === 'quota_permission_denied' ? 'Permission required' : error === 'quota_authorization_required' || !authorized ? 'Authorization required' : error ? 'Quota refresh failed' : 'Quota connected'
+  const message = error === 'quota_authorization_required' ? 'Quota authorization required' : error === 'quota_authorization_expired' ? 'Browser authorization expired; sign in again' : error === 'quota_permission_denied' ? 'Grant Token Plan access to this console identity in Bailian' : error ? account.quota_snapshot ? 'Quota refresh failed; showing last known usage' : 'Quota refresh failed' : ''
+  const indicator = error || !authorized ? ' quota-authorization--attention' : ''
   return <div className={`reset-credit quota-authorization${indicator}`}>
     <div className="reset-credit__action">
       <div className="reset-credit__summary"><i aria-hidden="true" /><span className="reset-credit__copy">
         <strong>{label}</strong>
         {message ? <small>{message}</small> : null}
-        {account.quota_checked_at ? <small>{billing && failed ? 'Last updated' : 'Updated'} {lastCheckedLabel(account.quota_checked_at)}</small> : null}
+        {account.quota_checked_at ? <small>Updated {lastCheckedLabel(account.quota_checked_at)}</small> : null}
       </span></div>
-      {onAuthorize ? <button className="reset-credit__button" type="button" disabled={busy} onClick={() => onAuthorize(account)}>{billing ? account.quota_authorized ? 'Manage billing' : 'Connect billing' : account.quota_authorized ? 'Manage quota' : 'Connect quota'}</button> : null}
+      {onAuthorize ? <button className="reset-credit__button" type="button" disabled={busy} onClick={() => onAuthorize(account)}>{authorized ? 'Manage quota' : 'Connect quota'}</button> : null}
     </div>
   </div>
 }
@@ -210,31 +187,20 @@ function APIGrantMeter({ accountName, remaining, label }: { accountName: string;
 
 function OpenAIBalance({ account }: { account: ProviderAccount }) {
   const balance = account.quota_snapshot?.balance
-  if (!balance || !Number.isFinite(balance.remaining_usd)) return <div className="subscription-summary__empty"><strong>{account.quota_authorized ? 'Balance unavailable' : 'Balance not connected'}</strong></div>
-  const depletedAt = account.quota_snapshot?.grant_depleted_at
-  if (depletedAt && depletedAt > 0) {
-    return <div className="capacity">
-      <APIGrantMeter accountName={account.display_name} remaining={0} label="API credits remaining" />
-      <small>$0.00 · Credit Grants verified</small>
-      <small>{billingDate(depletedAt)}</small>
-    </div>
+  const depletedAt = account.quota_snapshot?.grant_depleted_at || 0
+  const checkedAt = depletedAt || Date.parse(account.quota_checked_at || '') / 1000
+  if (!balance || !Number.isFinite(balance.remaining_usd) || !Number.isFinite(checkedAt)
+    || checkedAt > Date.now() / 1000 + 60 || needsGrantVerification(account)) {
+    return <div className="subscription-summary__empty"><strong>Balance unavailable</strong></div>
   }
-  if (needsGrantVerification(account)) {
-    return <div className="capacity">
-      <span><strong>API quota unavailable</strong></span>
-      <small>Verify the balance in Credit Grants</small>
-      <small>Previous Costs estimate: ${balance.remaining_usd.toFixed(2)}{balance.usage_through ? ` · Costs through ${billingDate(balance.usage_through)}` : ''}</small>
-    </div>
-  }
-  const stale = !account.quota_authorized || Boolean(account.last_quota_error_code) || !hasFreshBillingBalance(account)
-  const label = stale ? balance.estimated ? 'last known estimate' : 'last known API credits' : balance.estimated ? 'estimated API credits remaining' : 'API credits remaining'
-  const showMeter = Number.isFinite(balance.granted_usd) && balance.granted_usd > 0
-    && balance.remaining_usd >= 0 && balance.remaining_usd <= balance.granted_usd && !balance.paid_available_usd
-  const remaining = `$${balance.remaining_usd.toFixed(2)}`
+  const remaining = depletedAt ? 0 : balance.remaining_usd
+  const label = balance.estimated && !depletedAt ? 'estimated API credits remaining' : 'API credits remaining'
+  const showMeter = Boolean(depletedAt) || (Number.isFinite(balance.granted_usd) && balance.granted_usd > 0
+    && remaining >= 0 && remaining <= balance.granted_usd && !balance.paid_available_usd)
+  const percent = depletedAt ? 0 : remaining / balance.granted_usd * 100
   return <div className="capacity">
-    {showMeter ? <APIGrantMeter accountName={account.display_name} remaining={balance.remaining_usd / balance.granted_usd * 100} label={label} /> : <span><strong>{remaining}</strong> {label}</span>}
-    <small>{showMeter ? `${remaining} of $${balance.granted_usd.toFixed(2)} granted` : `$${balance.used_usd.toFixed(2)} ${balance.estimated ? 'reported cost' : 'used'} / $${balance.granted_usd.toFixed(2)} granted`}</small>
-    {balance.estimated ? <small>{balance.usage_through ? `Costs through ${billingDate(balance.usage_through)}` : 'No cost records reported yet'}</small> : null}
-    <small>{balance.expires_at ? `Credits expire ${billingDate(balance.expires_at)}` : 'Credit expiry not reported'}</small>
+    {showMeter ? <APIGrantMeter accountName={account.display_name} remaining={percent} label={label} /> : <span><strong>{`$${remaining.toFixed(2)}`}</strong> {label}</span>}
+    <small>Last updated {billingDate(checkedAt)}</small>
+    {balance.expires_at ? <small>Credits expire {billingDate(balance.expires_at)}</small> : null}
   </div>
 }
