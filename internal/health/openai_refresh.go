@@ -11,10 +11,11 @@ import (
 )
 
 type billingPoll struct {
-	identity [32]byte
-	retryAt  time.Time
-	failures int
-	inFlight bool
+	identity        [32]byte
+	retryAt         time.Time
+	nextScheduledAt time.Time
+	failures        int
+	inFlight        bool
 }
 
 func billingIdentity(credentials openaibilling.Credentials) [32]byte {
@@ -36,7 +37,7 @@ func (c *Checker) claimBillingPoll(account domain.ProviderAccount, credentials o
 		poll = billingPoll{identity: identity}
 	}
 	now := c.now()
-	if poll.inFlight || now.Before(poll.retryAt) {
+	if poll.inFlight || now.Before(poll.retryAt) || (!force && now.Before(poll.nextScheduledAt)) {
 		return false
 	}
 	if !force && account.LastQuotaErrorCode == "" && account.QuotaCheckedAt != nil && !account.QuotaCheckedAt.After(now) && now.Sub(*account.QuotaCheckedAt) < openaibilling.RefreshInterval {
@@ -75,6 +76,11 @@ func (c *Checker) finishBillingPoll(accountID string, credentials openaibilling.
 	} else {
 		poll.failures = 0
 		poll.retryAt = time.Time{}
+		if err == nil {
+			// A successful Costs request may leave the quota snapshot
+			// unchanged when the reported costs are behind the saved balance.
+			poll.nextScheduledAt = c.now().Add(openaibilling.RefreshInterval)
+		}
 	}
 	c.billingPolls[accountID] = poll
 }
