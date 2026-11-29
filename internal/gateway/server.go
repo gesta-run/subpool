@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -357,6 +358,9 @@ func (s *Server) allowAPIKeyRequest(ctx context.Context, route domain.KeyRoute) 
 }
 
 func scopeAllowed(scopes []string, required string) bool {
+	if slices.Contains(scopes, domain.ScopeOpenAIPromotionalChat) {
+		return required == "chat_completions"
+	}
 	if len(scopes) == 0 {
 		return true
 	}

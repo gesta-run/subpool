@@ -94,6 +94,9 @@ type PoolAccount struct {
 	Enabled           bool   `json:"enabled"`
 }
 
+// ScopeOpenAIPromotionalChat permits Chat Completions only through a promotional grant.
+const ScopeOpenAIPromotionalChat = "openai_promotional_chat"
+
 type APIKey struct {
 	ID                string     `json:"id"`
 	PoolID            string     `json:"pool_id"`
