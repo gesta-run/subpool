@@ -30,14 +30,24 @@ func (s *creditChatStore) GetProviderAccount(_ context.Context, id string) (doma
 }
 
 type creditChatProvider struct {
-	t         *testing.T
-	accounts  []string
-	exhausted map[string]bool
+	t              *testing.T
+	accounts       []string
+	exhausted      map[string]bool
+	allowResponses bool
 }
 
-func (p *creditChatProvider) Responses(context.Context, []byte, http.Header, openaicompat.Credentials) (*http.Response, error) {
-	p.t.Fatal("chat request unexpectedly changed protocol")
-	return nil, nil
+func (p *creditChatProvider) Responses(_ context.Context, body []byte, _ http.Header, creds openaicompat.Credentials) (*http.Response, error) {
+	if !p.allowResponses {
+		p.t.Fatal("chat request unexpectedly changed protocol")
+	}
+	p.accounts = append(p.accounts, creds.APIKey)
+	if creds.APIKey == "bailian" || !strings.Contains(string(body), `"model":"gpt-example"`) {
+		p.t.Fatal("Responses did not use the promotional mapping")
+	}
+	if p.exhausted[creds.APIKey] {
+		return &http.Response{StatusCode: http.StatusTooManyRequests, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"error":{"code":"insufficient_quota"}}`))}, nil
+	}
+	return sseResponse(http.StatusOK, "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_example\",\"model\":\"gpt-example\",\"output\":[],\"usage\":{\"input_tokens\":2,\"output_tokens\":1}}}\n\n"), nil
 }
 
 func (p *creditChatProvider) ChatCompletions(_ context.Context, body []byte, _ http.Header, creds openaicompat.Credentials) (*http.Response, error) {
@@ -66,14 +76,15 @@ func (p *creditChatProvider) ChatCompletions(_ context.Context, body []byte, _ h
 
 func TestChatCreditRouting(t *testing.T) {
 	for _, test := range []struct {
-		name      string
-		promoOnly bool
-		unmapped  bool
-		enabled   bool
-		expired   bool
-		stale     bool
-		exhausted map[string]bool
-		want      []string
+		name          string
+		promoOnly     bool
+		responsesOnly bool
+		unmapped      bool
+		enabled       bool
+		expired       bool
+		stale         bool
+		exhausted     map[string]bool
+		want          []string
 	}{
 		{name: "prefers earliest expiry", enabled: true, want: []string{"earlier"}},
 		{name: "uses next grant after rejection", enabled: true, exhausted: map[string]bool{"earlier": true}, want: []string{"earlier", "later"}},
@@ -82,6 +93,9 @@ func TestChatCreditRouting(t *testing.T) {
 		{name: "skips stale credits", enabled: true, stale: true, want: []string{"bailian"}},
 		{name: "switch off", want: []string{"bailian"}},
 		{name: "grant only succeeds", promoOnly: true, enabled: true, want: []string{"earlier"}},
+		{name: "stateless Responses uses a grant", promoOnly: true, responsesOnly: true, enabled: true, want: []string{"earlier"}},
+		{name: "stateless Responses stops at exhaustion", promoOnly: true, responsesOnly: true, enabled: true, exhausted: map[string]bool{"earlier": true, "later": true}, want: []string{"earlier", "later"}},
+		{name: "stateless Responses stops with no mapping", promoOnly: true, responsesOnly: true, enabled: true, unmapped: true},
 		{name: "grant only stops after both rejections", promoOnly: true, enabled: true, exhausted: map[string]bool{"earlier": true, "later": true}, want: []string{"earlier", "later"}},
 		{name: "grant only stops at expiry", promoOnly: true, enabled: true, expired: true},
 		{name: "grant only stops on missing mapping", promoOnly: true, enabled: true, unmapped: true},
@@ -120,14 +134,23 @@ func TestChatCreditRouting(t *testing.T) {
 			if test.promoOnly {
 				fixture.route.Key.Scopes = []string{domain.ScopeOpenAIPromotionalChat}
 			}
+			if test.responsesOnly {
+				fixture.route.Key.Scopes = []string{domain.ScopeOpenAIPromotionalResponses}
+			}
 			if test.unmapped {
 				fixture.route.Pool.ChatCredits.Models = nil
 			}
 			fixture.route.Pool.Provider = domain.ProviderOpenAICompatible
 			fixture.route.Account = makeAccount("bailian", "https://example.test/v1", expiry)
-			provider := &creditChatProvider{t: t, exhausted: test.exhausted}
+			provider := &creditChatProvider{t: t, exhausted: test.exhausted, allowResponses: test.responsesOnly}
 			server.compatible = provider
-			response := serveGateway(t, server, key, "/v1/chat/completions", `{"model":"qwen-example","messages":[],"max_tokens":15,"enable_thinking":false,"temperature":0,"response_format":{"type":"json_object"}}`)
+			path := "/v1/chat/completions"
+			body := `{"model":"qwen-example","messages":[],"max_tokens":15,"enable_thinking":false,"temperature":0,"response_format":{"type":"json_object"}}`
+			if test.responsesOnly {
+				path = "/v1/responses"
+				body = `{"model":"qwen-example","store":false,"input":[{"type":"function_call_output","call_id":"call_example","output":"{}"}],"tools":[{"type":"function","name":"lookup"}]}`
+			}
+			response := serveGateway(t, server, key, path, body)
 			status := http.StatusOK
 			if test.promoOnly && (len(test.want) == 0 || len(test.exhausted) == len(test.want)) {
 				status = http.StatusServiceUnavailable
@@ -178,6 +201,32 @@ func TestPromotionalChatKeyCannotUseOtherEndpoints(t *testing.T) {
 		response := serveGateway(t, server, key, path, `{"model":"example"}`)
 		if response.Code != http.StatusForbidden {
 			t.Fatalf("%s: %d %s", path, response.Code, response.Body.String())
+		}
+	}
+}
+
+func TestPromotionalResponsesRejectsOtherPathsAndHostedState(t *testing.T) {
+	server, fixture, _, key := newTestServer(t)
+	fixture.route.Key.Scopes = []string{domain.ScopeOpenAIPromotionalResponses}
+	for _, path := range []string{"/v1/chat/completions", "/v1/responses/compact", "/v1/images/generations", "/v1/images/edits"} {
+		response := serveGateway(t, server, key, path, `{"model":"example"}`)
+		if response.Code != http.StatusForbidden {
+			t.Fatalf("%s: %d %s", path, response.Code, response.Body.String())
+		}
+	}
+	for _, body := range []string{
+		`{"model":"example","input":"example"}`,
+		`{"model":"example","input":"example","store":true}`,
+		`{"model":"example","store":false,"previous_response_id":"resp_example"}`,
+		`{"model":"example","store":false,"conversation":"conv_example"}`,
+		`{"model":"example","store":false,"background":true}`,
+		`{"model":"example","store":false,"prompt":{"id":"pmpt_example"}}`,
+		`{"model":"example","store":false,"tools":[{"type":"web_search"}]}`,
+		`{"model":"example","store":false,"input":[{"type":"item_reference","id":"item_example"}]}`,
+	} {
+		response := serveGateway(t, server, key, "/v1/responses", body)
+		if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "subpool_promotional_stateless_required") {
+			t.Fatalf("%s: %d %s", body, response.Code, response.Body.String())
 		}
 	}
 }

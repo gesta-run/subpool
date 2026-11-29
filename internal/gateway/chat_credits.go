@@ -20,7 +20,8 @@ const chatRouteHeader = "X-Subpool-Chat-Route"
 // A successful selection uses the existing provider adapter and usage observer.
 // The underlying pool binding is kept for the fallback request.
 func (s *Server) callWithPromotionalCredits(w http.ResponseWriter, r *http.Request, route domain.KeyRoute, request adapter.Request) (*adapter.Response, bool) {
-	requirePromotion := slices.Contains(route.Key.Scopes, domain.ScopeOpenAIPromotionalChat)
+	requirePromotion := slices.Contains(route.Key.Scopes, domain.ScopeOpenAIPromotionalChat) ||
+		slices.Contains(route.Key.Scopes, domain.ScopeOpenAIPromotionalResponses)
 	fallback := func() (*adapter.Response, bool) {
 		if requirePromotion {
 			writeOpenAIError(w, http.StatusServiceUnavailable, "OpenAI promotional credits are unavailable", "subpool_promotional_credits_unavailable")
@@ -73,6 +74,46 @@ func (s *Server) callWithPromotionalCredits(w http.ResponseWriter, r *http.Reque
 		}
 	}
 	return fallback()
+}
+
+func validPromotionalResponses(body []byte, meta requestMeta) bool {
+	if meta.Store == nil || *meta.Store || meta.PreviousResponseID != "" {
+		return false
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body, &fields) != nil {
+		return false
+	}
+	// Hosted configuration or item references can add tools or reuse state not
+	// present in the request. Promotional app keys only replay local items.
+	for _, name := range []string{"prompt", "conversation", "background", "mcp_servers", "context_management"} {
+		if value := fields[name]; len(value) != 0 && string(value) != "null" && (name != "background" || string(value) != "false") {
+			return false
+		}
+	}
+	var tools []struct{ Type string }
+	if value := fields["tools"]; len(value) != 0 && json.Unmarshal(value, &tools) != nil {
+		return false
+	}
+	for _, tool := range tools {
+		if tool.Type != "function" {
+			return false
+		}
+	}
+	if input := fields["input"]; len(input) != 0 && input[0] == '[' {
+		var items []struct{ Type string }
+		if json.Unmarshal(input, &items) != nil {
+			return false
+		}
+		for _, item := range items {
+			switch item.Type {
+			case "", "message", "reasoning", "function_call", "function_call_output":
+			default:
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func translatePromotionalRequest(request adapter.Request, model string) (adapter.Request, error) {

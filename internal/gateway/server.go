@@ -207,8 +207,10 @@ type requestMeta struct {
 	} `json:"stream_options"`
 }
 
+const responsesCreateScope = "responses_create"
+
 func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
-	route, ok := s.authorize(w, r, "responses")
+	route, ok := s.authorize(w, r, responsesCreateScope)
 	if !ok {
 		return
 	}
@@ -220,6 +222,10 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 	defer releaseBody()
 	r = r.WithContext(context.WithValue(r.Context(), compactBodyReservationKey{}, reservation))
 	request := adapter.Request{Kind: "responses", Model: meta.Model, Body: body}
+	if slices.Contains(route.Key.Scopes, domain.ScopeOpenAIPromotionalResponses) && !validPromotionalResponses(body, meta) {
+		writeOpenAIError(w, http.StatusBadRequest, "Promotional Responses requires store=false and local function tools, without hosted state or tools", "subpool_promotional_stateless_required")
+		return
+	}
 	var response *adapter.Response
 	if meta.Store != nil && !*meta.Store && meta.PreviousResponseID == "" {
 		response, ok = s.callWithPromotionalCredits(w, r, route, request)
@@ -358,6 +364,12 @@ func (s *Server) allowAPIKeyRequest(ctx context.Context, route domain.KeyRoute) 
 }
 
 func scopeAllowed(scopes []string, required string) bool {
+	if slices.Contains(scopes, domain.ScopeOpenAIPromotionalResponses) {
+		return required == responsesCreateScope
+	}
+	if required == responsesCreateScope {
+		required = "responses"
+	}
 	if slices.Contains(scopes, domain.ScopeOpenAIPromotionalChat) {
 		return required == "chat_completions"
 	}

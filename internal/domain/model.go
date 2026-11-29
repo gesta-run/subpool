@@ -97,6 +97,9 @@ type PoolAccount struct {
 // ScopeOpenAIPromotionalChat permits Chat Completions only through a promotional grant.
 const ScopeOpenAIPromotionalChat = "openai_promotional_chat"
 
+// ScopeOpenAIPromotionalResponses permits only stateless Responses with local function tools.
+const ScopeOpenAIPromotionalResponses = "openai_promotional_responses"
+
 type APIKey struct {
 	ID                string     `json:"id"`
 	PoolID            string     `json:"pool_id"`
