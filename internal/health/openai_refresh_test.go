@@ -246,3 +246,44 @@ func TestLaggingCostsCannotRaiseSameGrantBalance(t *testing.T) {
 		t.Fatal("lagging Costs must preserve the verified balance and observation time")
 	}
 }
+
+func TestLaggingCostsStillRespectsScheduledRefreshInterval(t *testing.T) {
+	now := time.Unix(1800200000, 0)
+	checked := now.Add(-24 * time.Hour)
+	credentials := pollingCredentials()
+	c := NewChecker(nil, nil, nil, nil)
+	c.now = func() time.Time { return now }
+	probe := &grantBalanceProbe{}
+	c.openaiBalance = probe
+	saved := openaibilling.Snapshot{
+		PlanType: openaibilling.PlanType,
+		Balance: openaibilling.Balance{
+			Granted: credentials.GrantAmount, Remaining: 25,
+			GrantStartAt: credentials.GrantStartAt, ExpiresAt: credentials.GrantExpiresAt,
+		},
+	}
+	raw, err := json.Marshal(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	account := domain.ProviderAccount{ID: "example", Status: domain.AccountActive, QuotaSnapshot: raw, QuotaCheckedAt: &checked}
+	credentialsForCheck := openaicompat.Credentials{OpenAIBilling: &credentials}
+
+	for i := 0; i < 6; i++ {
+		if result := c.openAIQuota(context.Background(), credentialsForCheck, account, false); !result.QuotaSkipped || len(result.QuotaSnapshot) != 0 {
+			t.Fatal("the lagging estimate replaced a saved balance")
+		}
+		now = now.Add(5 * time.Minute)
+	}
+	if len(probe.calls) != 1 {
+		t.Fatalf("scheduled health checks made %d Costs requests before the billing interval ended", len(probe.calls))
+	}
+	c.openAIQuota(context.Background(), credentialsForCheck, account, false)
+	if len(probe.calls) != 2 {
+		t.Fatal("the scheduled refresh did not resume after the billing interval")
+	}
+	c.openAIQuota(context.Background(), credentialsForCheck, account, true)
+	if len(probe.calls) != 3 {
+		t.Fatal("manual refresh did not bypass the ordinary scheduling interval")
+	}
+}
