@@ -1,9 +1,9 @@
 package health
 
 import (
-	"crypto/sha256"
-	"encoding/json"
+	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/gesta-run/subpool/internal/domain"
@@ -12,74 +12,58 @@ import (
 
 const (
 	billingRequestSpacing = time.Minute
-	maxBillingBackoff     = 4 * time.Hour
+	billingRateLimitDelay = 30 * time.Minute
 )
 
-type billingPoll struct {
-	identity        [32]byte
-	retryAt         time.Time
-	nextScheduledAt time.Time
-	backoff         time.Duration
+var beijingTime = time.FixedZone("Beijing", 8*60*60)
+
+func openAIBillingSlot(now time.Time) *time.Time {
+	local := now.In(beijingTime)
+	hour := local.Hour()
+	if (hour != 9 && hour != 17) || local.Minute() >= int(openaibilling.PollWindow/time.Minute) {
+		return nil
+	}
+	slot := time.Date(local.Year(), local.Month(), local.Day(), hour, 0, 0, 0, beijingTime)
+	return &slot
 }
 
-func billingIdentity(credentials openaibilling.Credentials) [32]byte {
-	raw, _ := json.Marshal(credentials)
-	return sha256.Sum256(raw)
-}
+func (c *Checker) claimBillingPoll(ctx context.Context, account domain.ProviderAccount, manual bool) bool {
+	now := c.now()
+	slot := openAIBillingSlot(now)
+	if slot == nil && !manual {
+		return false
+	}
+	if slot != nil && account.QuotaCheckedAt != nil && !account.QuotaCheckedAt.After(now) && !account.QuotaCheckedAt.Before(*slot) {
+		return false
+	}
 
-// Successful snapshots live in the existing account row. Skipping a poll must
-// preserve both its actual fetch timestamp and any outstanding quota error.
-func (c *Checker) claimBillingPoll(account domain.ProviderAccount, credentials openaibilling.Credentials, force bool) bool {
 	c.billingMu.Lock()
 	defer c.billingMu.Unlock()
-	now := c.now()
 	if c.billingInFlight || now.Before(c.nextBillingRequestAt) {
 		return false
 	}
-	identity := billingIdentity(credentials)
-	poll := c.billingPolls[account.ID]
-	if poll.identity != identity {
-		poll = billingPoll{identity: identity}
-	}
-	if now.Before(poll.retryAt) || (!force && now.Before(poll.nextScheduledAt)) {
+	// Claim before the upstream call so failures and process restarts cannot
+	// trigger a second scheduled read of the same account in the same slot.
+	claimed, err := c.store.ClaimOpenAIBillingPoll(ctx, account.ID, slot, now)
+	if err != nil {
+		slog.Error("OpenAI billing poll claim failed", "account_id", account.ID, "error", err)
 		return false
 	}
-	if !force && account.LastQuotaErrorCode == "" && account.QuotaCheckedAt != nil && !account.QuotaCheckedAt.After(now) && now.Sub(*account.QuotaCheckedAt) < openaibilling.RefreshInterval {
-		var snapshot openaibilling.Snapshot
-		if json.Unmarshal(account.QuotaSnapshot, &snapshot) == nil && snapshot.PlanType == openaibilling.PlanType && (snapshot.Balance.ExpiresAt == 0 || snapshot.Balance.ExpiresAt > now.Unix()) {
-			return false
-		}
-	}
-	if c.billingPolls == nil {
-		c.billingPolls = make(map[string]billingPoll)
-	}
-	c.billingInFlight = true
-	c.billingPolls[account.ID] = poll
-	return true
+	c.billingInFlight = claimed
+	return claimed
 }
 
-func (c *Checker) finishBillingPoll(accountID string, credentials openaibilling.Credentials, err error) {
+func (c *Checker) finishBillingPoll(ctx context.Context, accountID string, err error) {
 	c.billingMu.Lock()
 	defer c.billingMu.Unlock()
-	poll := c.billingPolls[accountID]
-	if poll.identity != billingIdentity(credentials) {
-		return
-	}
 	now := c.now()
 	c.billingInFlight = false
 	c.nextBillingRequestAt = now.Add(billingRequestSpacing)
 	var limited *openaibilling.RateLimitError
 	if errors.As(err, &limited) {
-		poll.backoff = min(max(poll.backoff*2, openaibilling.RefreshInterval), maxBillingBackoff)
-		poll.retryAt = now.Add(max(poll.backoff, limited.RetryAfter))
-	} else {
-		poll.backoff = 0
-		poll.retryAt = time.Time{}
-		if err == nil {
-			// A successful Costs request may leave the quota snapshot
-			// unchanged when the reported costs are behind the saved balance.
-			poll.nextScheduledAt = now.Add(openaibilling.RefreshInterval)
+		retryAt := now.Add(max(billingRateLimitDelay, limited.RetryAfter))
+		if saveErr := c.store.DeferOpenAIBillingPoll(ctx, accountID, retryAt); saveErr != nil {
+			slog.Error("OpenAI billing retry time save failed", "account_id", accountID, "error", saveErr)
 		}
 	}
-	c.billingPolls[accountID] = poll
 }

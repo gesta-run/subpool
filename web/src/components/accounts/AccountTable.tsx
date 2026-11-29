@@ -152,7 +152,7 @@ function hasFreshBillingBalance(account: ProviderAccount) {
   if (!Number.isFinite(account.quota_snapshot?.balance?.remaining_usd) || needsGrantVerification(account)) return false
   const checked = Date.parse(account.quota_checked_at || '')
   const now = Date.now()
-  return Number.isFinite(checked) && checked <= now + 60_000 && now - checked <= 2 * 60 * 60 * 1000
+  return Number.isFinite(checked) && checked <= now + 60_000 && now - checked <= (16 * 60 + 15) * 60_000
 }
 
 function needsGrantVerification(account: ProviderAccount) {
@@ -169,6 +169,7 @@ function BailianQuotaStatus({ account, busy, onAuthorize }: { account: ProviderA
   const fresh = billing && hasFreshBillingBalance(account)
   const failed = Boolean(error) || !authorized || (billing && !fresh)
   const recentRateLimit = rateLimited && authorized && fresh
+    && Date.now() - Date.parse(account.quota_checked_at || '') <= 2 * 60 * 60 * 1000
   const attention = failed && !recentRateLimit
   const authorizationError = error === 'quota_authorization_expired'
   const expiredMessage = account.quota_authorization_method === 'costs' ? 'Admin authorization rejected; check the key and Costs read access' : 'Browser authorization expired; sign in again'

@@ -9,10 +9,10 @@ import (
 	"time"
 )
 
-const RefreshInterval = 30 * time.Minute
+const PollWindow = 15 * time.Minute
 
-// Presentation grace period; it does not delay polling or change saved errors.
-const SnapshotFreshFor = 2 * time.Hour
+// The longest gap between scheduled polls is from 17:00 to 09:00.
+const SnapshotFreshFor = 16*time.Hour + PollWindow
 
 // RateLimitError contains only a known error code and a retry delay, never a
 // credential, organization identifier, or upstream error message.

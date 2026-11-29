@@ -24,7 +24,7 @@ type PendingAction =
 const quotaFreshnessMs = 5 * 60 * 1000
 
 function needsQuotaRefresh(account: ProviderAccount) {
-  if (account.quota_provider === 'bailian_token_plan' || account.quota_provider === 'openai_api_credits') return Boolean(account.quota_authorized) && account.status === 'active' && (!account.quota_checked_at || Date.parse(account.quota_checked_at) <= Date.now() - quotaFreshnessMs)
+  if (account.quota_provider === 'bailian_token_plan') return Boolean(account.quota_authorized) && account.status === 'active' && (!account.quota_checked_at || Date.parse(account.quota_checked_at) <= Date.now() - quotaFreshnessMs)
   if ((account.provider !== 'codex' && account.provider !== 'copilot' && account.provider !== 'antigravity') || account.credential_type === 'api_key') return false
   if (account.status !== 'active' && account.status !== 'exhausted') return false
   const checkedAt = Date.parse(account.quota_checked_at ?? '')

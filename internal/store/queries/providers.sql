@@ -77,6 +77,19 @@ UPDATE provider_accounts SET
     updated_at = now()
 WHERE id = sqlc.arg(id);
 
+-- name: ClaimOpenAIBillingPoll :execrows
+UPDATE provider_accounts SET
+    openai_billing_slot_at = COALESCE(sqlc.narg(slot_at)::timestamptz, openai_billing_slot_at)
+WHERE id = sqlc.arg(id)
+  AND status <> 'disabled'
+  AND (openai_billing_retry_at IS NULL OR openai_billing_retry_at <= sqlc.arg(checked_at))
+  AND (sqlc.narg(slot_at)::timestamptz IS NULL OR openai_billing_slot_at IS NULL
+       OR openai_billing_slot_at < sqlc.narg(slot_at));
+
+-- name: DeferOpenAIBillingPoll :exec
+UPDATE provider_accounts SET openai_billing_retry_at = GREATEST(openai_billing_retry_at, sqlc.arg(retry_at))
+WHERE id = sqlc.arg(id);
+
 -- name: GetProviderResetCredits :one
 SELECT reset_credits_snapshot, reset_credits_checked_at
 FROM provider_accounts

@@ -190,6 +190,18 @@ func (p *Postgres) SetProviderQuotaError(ctx context.Context, id, errorCode stri
 	return wrapMutation("set provider quota error", affected, err)
 }
 
+func (p *Postgres) ClaimOpenAIBillingPoll(ctx context.Context, id string, slot *time.Time, now time.Time) (bool, error) {
+	affected, err := p.queries.ClaimOpenAIBillingPoll(ctx, storedb.ClaimOpenAIBillingPollParams{
+		ID: id, SlotAt: optionalDBTime(slot), CheckedAt: dbTime(now),
+	})
+	return affected == 1, wrapDB("claim OpenAI billing poll", err)
+}
+
+func (p *Postgres) DeferOpenAIBillingPoll(ctx context.Context, id string, retryAt time.Time) error {
+	err := p.queries.DeferOpenAIBillingPoll(ctx, storedb.DeferOpenAIBillingPollParams{ID: id, RetryAt: dbTime(retryAt)})
+	return wrapDB("defer OpenAI billing poll", err)
+}
+
 func (p *Postgres) GetProviderResetCredits(ctx context.Context, id string) ([]byte, *time.Time, error) {
 	row, err := p.queries.GetProviderResetCredits(ctx, id)
 	return row.ResetCreditsSnapshot, optionalTime(row.ResetCreditsCheckedAt), wrapDB("get provider reset credits", err)
