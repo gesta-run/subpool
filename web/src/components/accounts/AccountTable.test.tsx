@@ -380,6 +380,19 @@ describe('OpenAI API balance', () => {
     expect(screen.getByText('last known API credits')).toBeInTheDocument()
   })
 
+  it('reports a successful Costs read while preserving the old balance and timestamp', () => {
+    renderTable({
+      ...baseAccount, provider: 'openai_compatible', credential_type: 'api_key', quota_provider: 'openai_api_credits',
+      quota_authorized: true, quota_checked_at: new Date(Date.now() - 20 * 60 * 60 * 1000).toISOString(),
+      quota_snapshot: { plan_type: 'openai_api_credits', costs_behind_checked_at: Math.floor(Date.now() / 1000),
+        balance: { remaining_usd: 37.5, used_usd: 12.5, granted_usd: 50, paid_available_usd: 0 } },
+    })
+    expect(screen.getByText('Billing refresh succeeded')).toBeInTheDocument()
+    expect(screen.getByText('Costs data is behind; showing the last known balance')).toBeInTheDocument()
+    expect(screen.getByText(/^Last updated /)).toBeInTheDocument()
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '75')
+  })
+
   it('shows dollars and billing expiry, and labels expired authorization without disabling model routing', () => {
     // Illustrative values only.
     renderTable({ ...baseAccount, provider: 'openai_compatible', credential_type: 'api_key', quota_provider: 'openai_api_credits', quota_authorized: true, last_quota_error_code: 'quota_authorization_expired', quota_snapshot: { plan_type: 'openai_api_credits', balance: { remaining_usd: 37.5, used_usd: 12.5, granted_usd: 50, paid_available_usd: 0, expires_at: 1900000000 } } }, {}, { onQuotaAuthorize: vi.fn() })

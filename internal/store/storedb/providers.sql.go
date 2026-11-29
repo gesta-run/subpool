@@ -526,6 +526,33 @@ func (q *Queries) LockProviderAccountForDeletion(ctx context.Context, id string)
 	return id, err
 }
 
+const markOpenAICostsBehind = `-- name: MarkOpenAICostsBehind :exec
+UPDATE provider_accounts SET
+    quota_snapshot = jsonb_set(quota_snapshot, '{costs_behind_checked_at}', to_jsonb($1::bigint)),
+    last_quota_error_code = NULL,
+    updated_at = now()
+WHERE id = $2
+  AND credential_version = $3
+  AND quota_checked_at = $4
+`
+
+type MarkOpenAICostsBehindParams struct {
+	CostsReadAt       int64
+	ID                string
+	CredentialVersion int32
+	BalanceCheckedAt  pgtype.Timestamptz
+}
+
+func (q *Queries) MarkOpenAICostsBehind(ctx context.Context, arg MarkOpenAICostsBehindParams) error {
+	_, err := q.db.Exec(ctx, markOpenAICostsBehind,
+		arg.CostsReadAt,
+		arg.ID,
+		arg.CredentialVersion,
+		arg.BalanceCheckedAt,
+	)
+	return err
+}
+
 const reactivateProviderIfCooldownExpired = `-- name: ReactivateProviderIfCooldownExpired :execrows
 UPDATE provider_accounts SET status = 'active', cooldown_until = NULL, updated_at = now()
 WHERE id = $1

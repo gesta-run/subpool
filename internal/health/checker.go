@@ -49,6 +49,7 @@ type Result struct {
 	QuotaErrorCode   string
 	Email            string
 	QuotaSnapshot    json.RawMessage
+	costsBehind      *costsBehindBalance
 	UsageAllowed     *bool
 	AuthFailed       bool
 	Failure          bool
@@ -287,6 +288,9 @@ func (c *Checker) persist(ctx context.Context, accountID string, result Result) 
 	}
 	if result.QuotaSkipped {
 		return nil
+	}
+	if behind := result.costsBehind; behind != nil {
+		return c.store.MarkOpenAICostsBehind(ctx, accountID, behind.credentialVersion, behind.checkedAt, now)
 	}
 	if result.Email != "" || len(result.QuotaSnapshot) > 0 {
 		return c.store.UpdateProviderDetails(ctx, accountID, result.Email, result.QuotaSnapshot, now)

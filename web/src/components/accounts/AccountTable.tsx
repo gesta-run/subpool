@@ -148,11 +148,13 @@ export function AccountTable({ accounts, busyID, resetBusyID, resetStates, onMod
   </table></div>
 }
 
-function hasFreshBillingBalance(account: ProviderAccount) {
+function hasRecentBillingRead(account: ProviderAccount) {
   if (!Number.isFinite(account.quota_snapshot?.balance?.remaining_usd) || needsGrantVerification(account)) return false
   const checked = Date.parse(account.quota_checked_at || '')
   const now = Date.now()
-  return Number.isFinite(checked) && checked <= now + 60_000 && now - checked <= (16 * 60 + 15) * 60_000
+  const costsRead = (account.quota_snapshot?.costs_behind_checked_at ?? 0) * 1000
+  const latest = costsRead <= now + 60_000 ? Math.max(checked, costsRead) : checked
+  return Number.isFinite(checked) && checked <= now + 60_000 && now - latest <= (16 * 60 + 15) * 60_000
 }
 
 function needsGrantVerification(account: ProviderAccount) {
@@ -166,7 +168,8 @@ function BailianQuotaStatus({ account, busy, onAuthorize }: { account: ProviderA
   const error = account.last_quota_error_code
   const rateLimited = billing && error === 'quota_probe_rate_limited'
   const authorized = Boolean(account.quota_authorized)
-  const fresh = billing && hasFreshBillingBalance(account)
+  const fresh = billing && hasRecentBillingRead(account)
+  const costsBehind = billing && Boolean(account.quota_snapshot?.costs_behind_checked_at)
   const failed = Boolean(error) || !authorized || (billing && !fresh)
   const recentRateLimit = rateLimited && authorized && fresh
     && Date.now() - Date.parse(account.quota_checked_at || '') <= 2 * 60 * 60 * 1000
@@ -179,6 +182,7 @@ function BailianQuotaStatus({ account, busy, onAuthorize }: { account: ProviderA
     : !authorized || error === 'quota_authorization_required' ? 'Connect billing to refresh the balance'
     : rateLimited ? 'OpenAI rate limit (429)'
     : failed && account.quota_checked_at ? 'Showing the last known balance'
+    : costsBehind && !failed ? 'Costs data is behind; showing the last known balance'
     : ''
   const label = billing ? failed ? 'Billing refresh failed' : 'Billing refresh succeeded' : quotaLabel
   const message = billing ? billingMessage : quotaMessage
@@ -188,7 +192,7 @@ function BailianQuotaStatus({ account, busy, onAuthorize }: { account: ProviderA
       <div className="reset-credit__summary"><i aria-hidden="true" /><span className="reset-credit__copy">
         <strong>{label}</strong>
         {message ? <small>{message}</small> : null}
-        {account.quota_checked_at ? <small>{billing && failed ? 'Last updated' : 'Updated'} {lastCheckedLabel(account.quota_checked_at)}</small> : null}
+        {account.quota_checked_at ? <small>{billing && (failed || costsBehind) ? 'Last updated' : 'Updated'} {lastCheckedLabel(account.quota_checked_at)}</small> : null}
       </span></div>
       {onAuthorize ? <button className="reset-credit__button" type="button" disabled={busy} onClick={() => onAuthorize(account)}>{billing ? account.quota_authorized ? 'Manage billing' : 'Connect billing' : account.quota_authorized ? 'Manage quota' : 'Connect quota'}</button> : null}
     </div>
@@ -226,7 +230,8 @@ function OpenAIBalance({ account }: { account: ProviderAccount }) {
       <small>Previous Costs estimate: ${balance.remaining_usd.toFixed(2)}{balance.usage_through ? ` · Costs through ${billingDate(balance.usage_through)}` : ''}</small>
     </div>
   }
-  const stale = !account.quota_authorized || Boolean(account.last_quota_error_code) || !hasFreshBillingBalance(account)
+  const stale = !account.quota_authorized || Boolean(account.last_quota_error_code)
+    || Boolean(account.quota_snapshot?.costs_behind_checked_at) || !hasRecentBillingRead(account)
   const label = stale ? balance.estimated ? 'last known estimate' : 'last known API credits' : balance.estimated ? 'estimated API credits remaining' : 'API credits remaining'
   const showMeter = Number.isFinite(balance.granted_usd) && balance.granted_usd > 0
     && balance.remaining_usd >= 0 && balance.remaining_usd <= balance.granted_usd && !balance.paid_available_usd

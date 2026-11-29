@@ -197,6 +197,13 @@ func (p *Postgres) ClaimOpenAIBillingPoll(ctx context.Context, id string, slot *
 	return affected == 1, wrapDB("claim OpenAI billing poll", err)
 }
 
+func (p *Postgres) MarkOpenAICostsBehind(ctx context.Context, id string, credentialVersion int, balanceCheckedAt, readAt time.Time) error {
+	err := p.queries.MarkOpenAICostsBehind(ctx, storedb.MarkOpenAICostsBehindParams{
+		ID: id, CredentialVersion: int32(credentialVersion), BalanceCheckedAt: dbTime(balanceCheckedAt), CostsReadAt: readAt.Unix(),
+	})
+	return wrapDB("record OpenAI Costs read with a retained balance", err)
+}
+
 func (p *Postgres) DeferOpenAIBillingPoll(ctx context.Context, id string, retryAt time.Time) error {
 	err := p.queries.DeferOpenAIBillingPoll(ctx, storedb.DeferOpenAIBillingPollParams{ID: id, RetryAt: dbTime(retryAt)})
 	return wrapDB("defer OpenAI billing poll", err)

@@ -27,6 +27,7 @@ type Store interface {
 	UpdateProviderAccount(context.Context, string, domain.ProviderAccountUpdate) error
 	UpdateProviderDetails(context.Context, string, string, []byte, time.Time) error
 	SetProviderQuotaError(context.Context, string, string, time.Time) error
+	MarkOpenAICostsBehind(context.Context, string, int, time.Time, time.Time) error
 	ClaimOpenAIBillingPoll(context.Context, string, *time.Time, time.Time) (bool, error)
 	DeferOpenAIBillingPoll(context.Context, string, time.Time) error
 	DeleteProviderAccount(context.Context, string) error

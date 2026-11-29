@@ -86,6 +86,15 @@ WHERE id = sqlc.arg(id)
   AND (sqlc.narg(slot_at)::timestamptz IS NULL OR openai_billing_slot_at IS NULL
        OR openai_billing_slot_at < sqlc.narg(slot_at));
 
+-- name: MarkOpenAICostsBehind :exec
+UPDATE provider_accounts SET
+    quota_snapshot = jsonb_set(quota_snapshot, '{costs_behind_checked_at}', to_jsonb(sqlc.arg(costs_read_at)::bigint)),
+    last_quota_error_code = NULL,
+    updated_at = now()
+WHERE id = sqlc.arg(id)
+  AND credential_version = sqlc.arg(credential_version)
+  AND quota_checked_at = sqlc.arg(balance_checked_at);
+
 -- name: DeferOpenAIBillingPoll :exec
 UPDATE provider_accounts SET openai_billing_retry_at = GREATEST(openai_billing_retry_at, sqlc.arg(retry_at))
 WHERE id = sqlc.arg(id);

@@ -1,12 +1,31 @@
 package reporting
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gesta-run/subpool/internal/provider/openaibilling"
 )
+
+func TestReportShowsSuccessfulReadWithLastKnownGrantBalance(t *testing.T) {
+	now := time.Unix(1900000000, 0)
+	saved := now.Add(-20 * time.Hour)
+	account := Account{CheckedAt: saved, Snapshot: []byte(fmt.Sprintf(
+		`{"plan_type":"openai_api_credits","balance":{"remaining_usd":37.5,"granted_usd":50},"costs_behind_checked_at":%d}`, now.Unix()))}
+	row := Row{}
+	if !fillOpenAIBalance(&row, account, now, time.UTC) || row.Remaining != "75%" ||
+		row.BalanceUpdated != "Last updated "+saved.UTC().Format("2006-01-02 · 15:04") ||
+		row.BalanceStatus != "Billing refresh succeeded · Costs data is behind; showing the last known balance" {
+		t.Fatalf("unexpected status for a successful read with lagging Costs: %+v", row)
+	}
+	account.QuotaError = "quota_probe_rate_limited"
+	fillOpenAIBalance(&row, account, now, time.UTC)
+	if !strings.Contains(row.BalanceStatus, "429") {
+		t.Fatal("a more recent error must supersede successful reads")
+	}
+}
 
 func TestEmailShowsGrantCapacityAndLabelsStaleAuthorization(t *testing.T) {
 	// All values are illustrative and unrelated to live accounts.

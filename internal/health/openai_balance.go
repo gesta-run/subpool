@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"time"
 
 	"github.com/gesta-run/subpool/internal/domain"
 	"github.com/gesta-run/subpool/internal/provider/openaibilling"
@@ -13,6 +14,11 @@ import (
 
 type OpenAIBalance interface {
 	Usage(context.Context, openaibilling.Credentials) (openaibilling.Snapshot, error)
+}
+
+type costsBehindBalance struct {
+	credentialVersion int
+	checkedAt         time.Time
 }
 
 func (c *Checker) openAIQuota(ctx context.Context, credentials openaicompat.Credentials, account domain.ProviderAccount, force bool) Result {
@@ -66,9 +72,13 @@ func (c *Checker) openAIQuota(ctx context.Context, credentials openaicompat.Cred
 		}
 		if sameGrant && previous.Balance.Remaining >= 0 && snapshot.Balance.Remaining > previous.Balance.Remaining &&
 			snapshot.GrantDepletedAt == previous.GrantDepletedAt {
-			// Lagging Costs buckets cannot raise the balance of an already
-			// recorded grant. Retain the older observation time as well.
-			result.QuotaSkipped = true
+			if account.QuotaCheckedAt == nil || account.QuotaCheckedAt.IsZero() {
+				result.QuotaSkipped = true
+				return result
+			}
+			// Record the successful read without letting lagging Costs raise
+			// the balance or advance the balance's observation time.
+			result.costsBehind = &costsBehindBalance{credentialVersion: account.CredentialVersion, checkedAt: *account.QuotaCheckedAt}
 			return result
 		}
 	}

@@ -68,6 +68,8 @@ type Snapshot struct {
 	Balance  Balance `json:"balance"`
 	// GrantDepletedAt records a dashboard-confirmed zero independently of the Costs estimate.
 	GrantDepletedAt int64 `json:"grant_depleted_at,omitempty"`
+	// CostsBehindCheckedAt records a successful Costs read that could not replace the saved balance.
+	CostsBehindCheckedAt int64 `json:"costs_behind_checked_at,omitempty"`
 }
 
 type Client struct {

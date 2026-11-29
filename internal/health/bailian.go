@@ -28,6 +28,7 @@ func (c *Checker) checkCompatible(ctx context.Context, plaintext []byte, account
 	// The console quota API has separate credentials and availability from /models.
 	quota := c.compatibleQuota(ctx, credentials, account, forceBilling)
 	result.QuotaSnapshot = quota.QuotaSnapshot
+	result.costsBehind = quota.costsBehind
 	result.QuotaErrorCode = quota.QuotaErrorCode
 	result.QuotaSkipped = quota.QuotaSkipped
 	return result

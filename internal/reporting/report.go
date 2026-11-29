@@ -233,9 +233,10 @@ func fillQuota(row *Row, a Account, now time.Time, location *time.Location) {
 
 func fillOpenAIBalance(row *Row, a Account, now time.Time, location *time.Location) bool {
 	var snapshot struct {
-		PlanType        string `json:"plan_type"`
-		GrantDepletedAt int64  `json:"grant_depleted_at"`
-		Balance         *struct {
+		PlanType             string `json:"plan_type"`
+		GrantDepletedAt      int64  `json:"grant_depleted_at"`
+		CostsBehindCheckedAt int64  `json:"costs_behind_checked_at"`
+		Balance              *struct {
 			Remaining     *float64 `json:"remaining_usd"`
 			Granted       float64  `json:"granted_usd"`
 			PaidAvailable float64  `json:"paid_available_usd"`
@@ -253,10 +254,17 @@ func fillOpenAIBalance(row *Row, a Account, now time.Time, location *time.Locati
 		return true
 	}
 	row.BalanceStatus = "Billing refresh succeeded"
+	lastRead := a.CheckedAt
+	costsBehind := time.Unix(snapshot.CostsBehindCheckedAt, 0)
+	if costsBehind.After(lastRead) && !costsBehind.After(now.Add(time.Minute)) {
+		lastRead = costsBehind
+	}
 	switch a.QuotaError {
 	case "":
-		if now.Sub(a.CheckedAt) > openaibilling.SnapshotFreshFor {
+		if now.Sub(lastRead) > openaibilling.SnapshotFreshFor {
 			row.BalanceStatus = "Billing refresh failed · Last known balance"
+		} else if snapshot.CostsBehindCheckedAt > 0 {
+			row.BalanceStatus += " · Costs data is behind; showing the last known balance"
 		}
 	case "quota_probe_rate_limited":
 		row.BalanceStatus = "Billing refresh failed · OpenAI rate limit (429) · Last known balance"
@@ -308,6 +316,9 @@ func fillOpenAIBalance(row *Row, a Account, now time.Time, location *time.Locati
 		row.Reset = fmt.Sprintf("$%.2f of $%.2f granted · %s", remaining, granted, row.Reset)
 	}
 	row.BalanceUpdated = "Updated " + a.CheckedAt.In(location).Format("2006-01-02 · 15:04")
+	if snapshot.CostsBehindCheckedAt > 0 {
+		row.BalanceUpdated = "Last updated " + a.CheckedAt.In(location).Format("2006-01-02 · 15:04")
+	}
 	if snapshot.Balance.Estimated {
 		row.BalanceUpdated = "Estimated · " + row.BalanceUpdated
 		if snapshot.Balance.UsageThrough > 0 {
