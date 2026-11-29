@@ -236,10 +236,12 @@ func fillOpenAIBalance(row *Row, a Account, now time.Time, location *time.Locati
 		PlanType        string `json:"plan_type"`
 		GrantDepletedAt int64  `json:"grant_depleted_at"`
 		Balance         *struct {
-			Remaining    *float64 `json:"remaining_usd"`
-			ExpiresAt    int64    `json:"expires_at"`
-			Estimated    bool     `json:"estimated"`
-			UsageThrough int64    `json:"usage_through"`
+			Remaining     *float64 `json:"remaining_usd"`
+			Granted       float64  `json:"granted_usd"`
+			PaidAvailable float64  `json:"paid_available_usd"`
+			ExpiresAt     int64    `json:"expires_at"`
+			Estimated     bool     `json:"estimated"`
+			UsageThrough  int64    `json:"usage_through"`
 		} `json:"balance"`
 	}
 	if json.Unmarshal(a.Snapshot, &snapshot) != nil || snapshot.PlanType != openaibilling.PlanType {
@@ -275,7 +277,8 @@ func fillOpenAIBalance(row *Row, a Account, now time.Time, location *time.Locati
 		}
 	}
 	if snapshot.GrantDepletedAt > 0 {
-		row.Remaining = "$0.00"
+		row.Remaining = "0%"
+		row.HideBar = false
 		row.BalanceEstimated = false
 		row.BalanceUpdated = "Credit Grants verified " + time.Unix(snapshot.GrantDepletedAt, 0).In(location).Format("2006-01-02 · 15:04")
 		return true
@@ -290,6 +293,19 @@ func fillOpenAIBalance(row *Row, a Account, now time.Time, location *time.Locati
 			row.BalanceStatus += " · Costs through " + time.Unix(snapshot.Balance.UsageThrough, 0).In(location).Format("2006-01-02 · 15:04")
 		}
 		return true
+	}
+	if remaining, granted := *snapshot.Balance.Remaining, snapshot.Balance.Granted; granted > 0 && remaining >= 0 && remaining <= granted && snapshot.Balance.PaidAvailable == 0 {
+		percent := remaining / granted * 100
+		rounded := math.Round(percent*10) / 10
+		row.Remaining = compactCapacity(fmt.Sprintf("%.1f%%", rounded))
+		if rounded == 0 && percent > 0 {
+			row.Remaining = "<0.1%"
+		} else if rounded == 100 && percent < 100 {
+			row.Remaining = ">99.9%"
+		}
+		row.Bar = int(math.Round(percent))
+		row.HideBar = false
+		row.Reset = fmt.Sprintf("$%.2f of $%.2f granted · %s", remaining, granted, row.Reset)
 	}
 	row.BalanceUpdated = "Updated " + a.CheckedAt.In(location).Format("2006-01-02 · 15:04")
 	if snapshot.Balance.Estimated {
