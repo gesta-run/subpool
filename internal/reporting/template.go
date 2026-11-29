@@ -52,9 +52,13 @@ func Render(c Config, r Report) (Message, error) {
 		text.WriteString("Partial first-day report: only the reporting window below is included. Earlier requests are not included.\n\n")
 	}
 	for _, a := range r.Rows {
-		fmt.Fprintf(&text, "%s: %s · %s | Capacity left: %s | %s\n", a.Name, a.Requests, a.Share, a.Remaining, a.Reset)
+		fmt.Fprintf(&text, "%s: %s · %s | Capacity left: %s", a.Name, a.Requests, a.Share, a.Remaining)
+		if a.Reset != "" {
+			fmt.Fprintf(&text, " | %s", a.Reset)
+		}
+		fmt.Fprintln(&text)
 		if a.BalanceUpdated != "" {
-			fmt.Fprintf(&text, "  %s %s\n", a.BalanceUpdated, a.BalanceStatus)
+			fmt.Fprintf(&text, "  %s\n", a.BalanceUpdated)
 		}
 		if a.AICredits != "" {
 			fmt.Fprintf(&text, "  %s AI credits · %s reset credits\n", a.AICredits, a.ResetCredits)

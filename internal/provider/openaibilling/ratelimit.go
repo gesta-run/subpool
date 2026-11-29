@@ -11,9 +11,6 @@ import (
 
 const PollWindow = 15 * time.Minute
 
-// The longest gap between scheduled polls is from 17:00 to 09:00.
-const SnapshotFreshFor = 16*time.Hour + PollWindow
-
 // RateLimitError contains only a known error code and a retry delay, never a
 // credential, organization identifier, or upstream error message.
 type RateLimitError struct {
