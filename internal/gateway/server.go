@@ -476,13 +476,14 @@ func (s *Server) attemptAccountWithPolicy(r *http.Request, route domain.KeyRoute
 		return nil, retryUnavailable, false
 	}
 	officialOpenAI := account.Provider == domain.ProviderOpenAICompatible && openaibilling.SupportsURL(credentials.Compatible.BaseURL)
+	guardedGrant := officialOpenAI && (promotionalRequest || s.promotionalAPIFallback && route.Pool.Provider == domain.ProviderMixed)
 	if promotionalRequest {
 		billing := credentials.Compatible.OpenAIBilling
 		if !officialOpenAI || billing == nil || billing.AdminKey == "" || !billing.Valid() {
 			return nil, retryUnavailable, false
 		}
 	}
-	if officialOpenAI && (promotionalRequest || s.promotionalAPIFallback && route.Pool.Provider == domain.ProviderMixed) {
+	if guardedGrant {
 		budget, ok := openaibilling.PromotionalBudget(account.QuotaSnapshot, account.QuotaCheckedAt, account.LastQuotaErrorCode, s.now())
 		if !ok {
 			return nil, retryUnavailable, false
@@ -515,7 +516,7 @@ func (s *Server) attemptAccountWithPolicy(r *http.Request, route domain.KeyRoute
 		retry, complete := s.evaluateProviderError(r.Context(), account.ID, err)
 		return nil, retry, complete
 	}
-	if promotionalRequest && promotionalCreditsRejected(response.Response) {
+	if guardedGrant && promotionalCreditsRejected(response.Response) {
 		drainAndClose(response.Response)
 		_ = s.store.SetProviderUsageAllowed(r.Context(), account.ID, false)
 		return nil, retryRateLimit, false

@@ -252,14 +252,17 @@ an unlisted eligible subscription, the ordinary policy applies. The weighted
 choice does not change the API key's default assignment or any existing
 continuation.
 
-Fresh subscription quota takes precedence over configured promotional OpenAI
-API grants in the same mixed Codex pool, followed by finite prepaid AI credits.
+In mixed Codex pools, eligible promotional OpenAI API grants expiring within
+72 hours take precedence for new requests. The remaining tiers are fresh
+subscription quota, other promotional API grants, and finite prepaid AI credits.
 Grant accounts must use an explicit `openai_api_credits` quota snapshot with a
 positive remaining and granted balance, a future expiry and no purchased
 balance. Earlier-expiring grants are used first. Invalid, expired or exhausted
-grants are skipped, including on HTTP and WebSocket bridge continuations. A
-restored subscription returns to the subscription tier. Existing continuations
-are never moved or replayed across accounts.
+grants are skipped, including on HTTP and WebSocket bridge continuations.
+An upstream billing denial marks the grant exhausted and allows a new request
+to retry on the next eligible account.
+Subscription weighting applies when no eligible grant is close to expiry.
+Existing continuations are never moved or replayed across accounts.
 
 Grant checks may use a cached estimate for up to 24 hours during billing API
 rate limits; other refresh errors reject the grant. Estimates lag actual cost
