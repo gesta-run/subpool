@@ -54,6 +54,13 @@ func (p *Postgres) PreferQuotaAccount(ctx context.Context, route domain.KeyRoute
 		return domain.ProviderAccount{}, err
 	}
 	now := time.Now()
+	expiringGrant, err := preferExpiringGrant(ctx, q, candidates, currentID, now)
+	if err != nil {
+		return domain.ProviderAccount{}, err
+	}
+	if expiringGrant != "" {
+		return commitQuotaAccount(ctx, tx, q, expiringGrant)
+	}
 	if selected := p.weightedSubscription(candidates, now); selected != "" {
 		// The request has its own account. Leave the default key assignment and
 		// all existing response bindings in place.
@@ -86,8 +93,7 @@ func (p *Postgres) PreferQuotaAccount(ctx context.Context, route domain.KeyRoute
 		if !valid {
 			continue
 		}
-		// Subscription quota precedes promotional API grants, then AI credits. Within each tier,
-		// keep explicit pool priorities and the existing subscription hysteresis.
+		// Within each tier, keep explicit pool priorities and the existing subscription hysteresis.
 		if !currentValid {
 			if !currentPromotional && c.Priority >= currentPriority {
 				continue
@@ -119,6 +125,29 @@ func (p *Postgres) PreferQuotaAccount(ctx context.Context, route domain.KeyRoute
 	return account, err
 }
 
+func preferExpiringGrant(ctx context.Context, q *storedb.Queries, candidates []storedb.LockQuotaRoutingCandidatesRow, currentID string, now time.Time) (string, error) {
+	var selected string
+	var best quotaBudget
+	var bestPriority int32
+	for _, candidate := range candidates {
+		budget, ok := quotaRoutingBudget(candidate.QuotaSnapshot, optionalTime(candidate.QuotaCheckedAt), candidate.QuotaError, now)
+		if !ok || !budget.expiring || (selected != "" && !budget.preferredTo(best, candidate.Priority, bestPriority, false)) {
+			continue
+		}
+		if candidate.ID != currentID {
+			hasCapacity, err := q.ProviderAccountHasCapacity(ctx, candidate.ID)
+			if err != nil {
+				return "", err
+			}
+			if !hasCapacity {
+				continue
+			}
+		}
+		selected, best, bestPriority = candidate.ID, budget, candidate.Priority
+	}
+	return selected, nil
+}
+
 func commitQuotaAccount(ctx context.Context, tx pgx.Tx, q *storedb.Queries, selected string) (domain.ProviderAccount, error) {
 	row, err := q.GetRoutableProviderAccount(ctx, selected)
 	if err != nil {
@@ -141,18 +170,22 @@ type quotaBudget struct {
 	plan       string
 	credits    bool
 	apiCredits bool
+	expiring   bool
 	expiresAt  int64
 }
 
 func (b quotaBudget) preferredTo(current quotaBudget, priority, currentPriority int32, hysteresis bool) bool {
 	tier := func(v quotaBudget) int {
+		if v.expiring {
+			return 0
+		}
 		if v.credits {
-			return 2
+			return 3
 		}
 		if v.apiCredits {
-			return 1
+			return 2
 		}
-		return 0
+		return 1
 	}
 	if tier(b) != tier(current) {
 		return tier(b) < tier(current)
@@ -179,7 +212,11 @@ func (b quotaBudget) preferredTo(current quotaBudget, priority, currentPriority 
 // and prepaid credits. Never infer renewed quota merely from an elapsed reset.
 func quotaRoutingBudget(raw []byte, checked *time.Time, quotaError string, now time.Time) (quotaBudget, bool) {
 	if b, ok := openaibilling.PromotionalBudget(raw, checked, quotaError, now); ok {
-		return quotaBudget{remaining: b.Remaining, plan: openaibilling.PlanType, apiCredits: true, expiresAt: b.ExpiresAt}, true
+		const expiringGrantWindow = 7 * 24 * time.Hour
+		return quotaBudget{
+			remaining: b.Remaining, plan: openaibilling.PlanType, apiCredits: true,
+			expiring: b.ExpiresAt <= now.Add(expiringGrantWindow).Unix(), expiresAt: b.ExpiresAt,
+		}, true
 	}
 	var plan struct {
 		PlanType string `json:"plan_type"`

@@ -2,9 +2,10 @@ package store
 
 import (
 	"encoding/json"
-	"github.com/gesta-run/subpool/internal/provider/openaibilling"
 	"testing"
 	"time"
+
+	"github.com/gesta-run/subpool/internal/provider/openaibilling"
 )
 
 func testPromotionalQuota(now time.Time, remaining float64, expires time.Duration) []byte {
@@ -12,23 +13,25 @@ func testPromotionalQuota(now time.Time, remaining float64, expires time.Duratio
 	return raw
 }
 
-func TestPromotionalRoutingThreeTiers(t *testing.T) {
-	now := time.Now()
+func TestPromotionalRoutingExpiryPriority(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	sub, _ := quotaRoutingBudget(testCreditQuota(now, 99, "500"), &now, "", now)
 	credits, _ := quotaRoutingBudget(testCreditQuota(now, 100, "500"), &now, "", now)
 	api, ok := quotaRoutingBudget(testPromotionalQuota(now, 5, time.Hour), &now, "", now)
-	if !ok || !api.apiCredits {
+	if !ok || !api.apiCredits || !api.expiring {
 		t.Fatal("valid grant rejected")
 	}
 	later, _ := quotaRoutingBudget(testPromotionalQuota(now, 40, 2*time.Hour), &now, "", now)
-	if !sub.preferredTo(api, 100, 0, true) || api.preferredTo(sub, 0, 100, true) {
-		t.Fatal("subscription tier lost")
+	atLimit, _ := quotaRoutingBudget(testPromotionalQuota(now, 8, 7*24*time.Hour), &now, "", now)
+	outside, _ := quotaRoutingBudget(testPromotionalQuota(now, 8, 7*24*time.Hour+time.Second), &now, "", now)
+	for _, pair := range [][2]quotaBudget{{api, later}, {atLimit, sub}, {sub, outside}, {outside, credits}} {
+		if !pair[0].preferredTo(pair[1], 100, 0, true) || pair[1].preferredTo(pair[0], 0, 100, true) {
+			t.Fatalf("unexpected priority for %+v over %+v", pair[0], pair[1])
+		}
 	}
-	if !api.preferredTo(credits, 100, 0, true) || credits.preferredTo(api, 0, 100, true) {
-		t.Fatal("grant tier lost")
-	}
-	if !api.preferredTo(later, 100, 0, true) || later.preferredTo(api, 0, 100, true) {
-		t.Fatal("earliest expiry lost")
+	stale := now.Add(-25 * time.Hour)
+	if _, ok := quotaRoutingBudget(testPromotionalQuota(now, 5, time.Hour), &stale, "", now); ok {
+		t.Fatal("stale expiring grant accepted")
 	}
 	for _, raw := range [][]byte{testPromotionalQuota(now, 0, time.Hour), testPromotionalQuota(now, 5, -time.Second)} {
 		if _, ok := quotaRoutingBudget(raw, &now, "", now); ok {

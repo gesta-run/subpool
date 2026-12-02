@@ -11,7 +11,7 @@ import (
 	"github.com/gesta-run/subpool/internal/domain"
 )
 
-func TestPostgresPromotionalGrantsBetweenSubscriptionAndCredits(t *testing.T) {
+func TestPostgresPromotionalGrantExpiryAcrossRoutingPaths(t *testing.T) {
 	url := os.Getenv("SUBPOOL_TEST_DATABASE_URL")
 	if url == "" {
 		t.Skip("SUBPOOL_TEST_DATABASE_URL is not set")
@@ -72,32 +72,51 @@ func TestPostgresPromotionalGrantsBetweenSubscriptionAndCredits(t *testing.T) {
 	assert(1, nil)
 	set(0, testCreditQuota(now, 50, "400"))
 	assert(0, nil)
-	// A restored subscription takes precedence over an existing API binding too.
+	// Independent requests select expiring grants before weighted subscriptions.
+	db.WithCodexRequestWeights(map[string]uint64{ids[0]: 4, ids[1]: 1})
 	set(2, testPromotionalQuota(now, 5, time.Hour))
+	choose := func(want int) {
+		t.Helper()
+		route, e := db.ResolveAPIKey(ctx, key.KeyHMAC)
+		if e != nil {
+			t.Fatal(e)
+		}
+		a, e := db.PreferQuotaAccount(ctx, route)
+		if e != nil || a.ID != ids[want] {
+			t.Fatalf("independent route=%s want=%s err=%v", a.ID, ids[want], e)
+		}
+	}
+	choose(2)
+	if bound, err := db.ResolveAPIKey(ctx, key.KeyHMAC); err != nil || bound.Account.ID != ids[0] {
+		t.Fatalf("default binding moved to %s: %v", bound.Account.ID, err)
+	}
+	set(3, testPromotionalQuota(now, 40, 2*time.Hour))
+	assert(3, []string{ids[2]})
+	set(3, testPromotionalQuota(now, 40, 8*24*time.Hour))
+	assert(0, []string{ids[2]})
+	set(2, testPromotionalQuota(now, 0, time.Hour))
+	choose(0)
 	set(0, testCreditQuota(now, 100, "400"))
-	assert(2, nil)
+	assert(3, nil)
 	set(0, testCreditQuota(now, 50, "400"))
-	route, e := db.ResolveAPIKey(ctx, key.KeyHMAC)
-	if e != nil {
-		t.Fatal(e)
-	}
-	a, e := db.PreferQuotaAccount(ctx, route)
-	if e != nil || a.ID != ids[0] {
-		t.Fatalf("recovery=%s err=%v", a.ID, e)
-	}
-	// Ordinary API-only pools retain the existing allocator and do not acquire
-	// subscription or grant restrictions from the opt-in Codex policy.
+	choose(0)
+	set(3, testPromotionalQuota(now, 40, -time.Second))
+	assertGrantPolicyLeavesAPIPoolAlone(t, ctx, db, key, ids[3])
+}
+
+func assertGrantPolicyLeavesAPIPoolAlone(t *testing.T, ctx context.Context, db *Postgres, key domain.APIKey, accountID string) {
+	t.Helper()
 	apiPool := domain.Pool{ID: "00000000-0000-4000-8000-000000009712", Name: "Illustrative API-only pool", Provider: domain.ProviderOpenAICompatible}
-	if e = db.CreatePool(ctx, apiPool); e != nil {
+	if e := db.CreatePool(ctx, apiPool); e != nil {
 		t.Fatal(e)
 	}
-	if e = db.AddPoolAccount(ctx, domain.PoolAccount{PoolID: apiPool.ID, ProviderAccountID: ids[3], Weight: 1, Enabled: true}); e != nil {
+	if e := db.AddPoolAccount(ctx, domain.PoolAccount{PoolID: apiPool.ID, ProviderAccountID: accountID, Weight: 1, Enabled: true}); e != nil {
 		t.Fatal(e)
 	}
 	key.ID = "00000000-0000-4000-8000-000000009713"
 	key.PoolID = apiPool.ID
 	key.KeyHMAC = bytes.Repeat([]byte{86}, 32)
-	if id, e := db.CreateAPIKeyAndBind(ctx, key); e != nil || id != ids[3] {
+	if id, e := db.CreateAPIKeyAndBind(ctx, key); e != nil || id != accountID {
 		t.Fatalf("ordinary API changed: %s %v", id, e)
 	}
 }
