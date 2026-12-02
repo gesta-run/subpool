@@ -3,14 +3,18 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
 	"github.com/gesta-run/subpool/internal/adapter"
 	"github.com/gesta-run/subpool/internal/credential"
 	"github.com/gesta-run/subpool/internal/domain"
 	"github.com/gesta-run/subpool/internal/provider/openaibilling"
 	"github.com/gesta-run/subpool/internal/provider/openaicompat"
-	"net/http/httptest"
-	"testing"
-	"time"
 )
 
 func TestPromotionalGuardRejectsExpiredAndMissingSnapshotBeforeUpstream(t *testing.T) {
@@ -29,6 +33,33 @@ func TestPromotionalGuardRejectsExpiredAndMissingSnapshotBeforeUpstream(t *testi
 		if response != nil || retry != retryUnavailable || complete {
 			t.Fatal("invalid grant was not rejected before calling the nil API client")
 		}
+	}
+}
+
+func TestMixedPoolPromotionalGrantHardLimitIsRetryable(t *testing.T) {
+	s, st, _, _ := newTestServer(t)
+	s.WithPromotionalAPIFallback(true)
+	st.route.Pool.Provider = domain.ProviderMixed
+	cipher := s.cipher.(*credential.Cipher)
+	creds, _ := json.Marshal(openaicompat.Credentials{BaseURL: "https://api.openai.com/v1", APIKey: "synthetic-key"})
+	encrypted, _ := cipher.Encrypt(creds)
+	now := time.Now()
+	snapshot, _ := json.Marshal(openaibilling.Snapshot{PlanType: openaibilling.PlanType, Balance: openaibilling.Balance{Granted: 20, Remaining: 10, ExpiresAt: now.Add(time.Hour).Unix()}})
+	account := domain.ProviderAccount{
+		ID: "grant", Provider: domain.ProviderOpenAICompatible, CredentialType: domain.CredentialAPIKey,
+		CredentialCiphertext: encrypted, QuotaCheckedAt: &now, QuotaSnapshot: snapshot,
+	}
+	s.compatible = &fakeCompatibleProvider{chatResponse: &http.Response{
+		StatusCode: http.StatusPaymentRequired, Header: make(http.Header),
+		Body: io.NopCloser(strings.NewReader(`{"error":{"code":"billing_hard_limit_reached"}}`)),
+	}}
+	request := adapter.Request{Kind: "chat_completions", Model: "gpt-example", Body: []byte(`{"model":"gpt-example","messages":[{"role":"user","content":"Hi"}]}`)}
+	response, retry, complete := s.attemptAccount(httptest.NewRequest("POST", "/v1/chat/completions", nil), st.route, request, account)
+	if response != nil || retry != retryRateLimit || complete {
+		t.Fatalf("hard limit did not allow failover: retry=%v complete=%v", retry, complete)
+	}
+	if len(st.availabilityUpdates) != 1 || st.availabilityUpdates[0] != (providerAvailabilityUpdate{accountID: account.ID, allowed: false}) {
+		t.Fatalf("hard limit did not mark the grant exhausted: %v", st.availabilityUpdates)
 	}
 }
 
