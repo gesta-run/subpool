@@ -264,8 +264,10 @@ to retry on the next eligible account.
 Subscription weighting applies when no eligible grant is close to expiry.
 Existing continuations are never moved or replayed across accounts.
 
-Grant checks may use a cached estimate for up to 24 hours during billing API
-rate limits; other refresh errors reject the grant. Estimates lag actual cost
+Grant checks retain the last saved estimate until the grant expires during billing API
+rate limits; other refresh errors reject the grant. Snapshot age alone does not
+disable model requests. Explicit upstream exhaustion still disables the account.
+Estimates lag actual cost
 and are not a hard spending cap. Operators must disable paid billing and
 recharge upstream when only promotional usage is authorized. This policy never
 purchases credits, enables auto-recharge, redeems reset credits, or adds an API
