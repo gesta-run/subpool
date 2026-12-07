@@ -30,8 +30,8 @@ func TestPromotionalRoutingExpiryPriority(t *testing.T) {
 		}
 	}
 	stale := now.Add(-25 * time.Hour)
-	if _, ok := quotaRoutingBudget(testPromotionalQuota(now, 5, time.Hour), &stale, "", now); ok {
-		t.Fatal("stale expiring grant accepted")
+	if budget, ok := quotaRoutingBudget(testPromotionalQuota(now, 5, time.Hour), &stale, "quota_probe_rate_limited", now); !ok || !budget.expiring {
+		t.Fatal("billing rate limit blocked an unexpired grant")
 	}
 	for _, raw := range [][]byte{testPromotionalQuota(now, 0, time.Hour), testPromotionalQuota(now, 5, -time.Second)} {
 		if _, ok := quotaRoutingBudget(raw, &now, "", now); ok {

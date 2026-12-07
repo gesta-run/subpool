@@ -18,11 +18,15 @@ func TestPromotionalBudgetFailsClosed(t *testing.T) {
 	}{
 		{"valid estimate", 10, 0, time.Hour, time.Hour, "", false, true},
 		{"bounded rate limit", 10, 0, time.Hour, 3 * time.Hour, "quota_probe_rate_limited", false, true},
+		{"persistent billing rate limit", 10, 0, time.Hour, 72 * time.Hour, "quota_probe_rate_limited", false, true},
 		{"verified depletion overrides a positive estimate", 10, 0, time.Hour, 0, "", true, false},
 		{"expired", 10, 0, -time.Second, 0, "", false, false},
 		{"exhausted", 0, 0, time.Hour, 0, "", false, false},
 		{"purchased balance", 10, 1, time.Hour, 0, "", false, false},
-		{"stale", 10, 0, time.Hour, 25 * time.Hour, "", false, false},
+		{"older snapshot", 10, 0, time.Hour, 25 * time.Hour, "", false, true},
+		{"expired during billing outage", 10, 0, -time.Second, 72 * time.Hour, "quota_probe_rate_limited", false, false},
+		{"depleted during billing outage", 10, 0, time.Hour, 72 * time.Hour, "quota_probe_rate_limited", true, false},
+		{"purchased balance during billing outage", 10, 1, time.Hour, 72 * time.Hour, "quota_probe_rate_limited", false, false},
 		{"auth failure", 10, 0, time.Hour, 0, "authorization_expired", false, false},
 		{"future check", 10, 0, time.Hour, -time.Minute, "", false, false},
 	} {

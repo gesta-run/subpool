@@ -90,7 +90,7 @@ func TestChatCreditRouting(t *testing.T) {
 		{name: "uses next grant after rejection", enabled: true, exhausted: map[string]bool{"earlier": true}, want: []string{"earlier", "later"}},
 		{name: "falls back after both rejections", enabled: true, exhausted: map[string]bool{"earlier": true, "later": true}, want: []string{"earlier", "later", "bailian"}},
 		{name: "skips expired credits", enabled: true, expired: true, want: []string{"bailian"}},
-		{name: "skips stale credits", enabled: true, stale: true, want: []string{"bailian"}},
+		{name: "keeps unexpired credits during billing outage", enabled: true, stale: true, want: []string{"earlier"}},
 		{name: "switch off", want: []string{"bailian"}},
 		{name: "grant only succeeds", promoOnly: true, enabled: true, want: []string{"earlier"}},
 		{name: "stateless Responses uses a grant", promoOnly: true, responsesOnly: true, enabled: true, want: []string{"earlier"}},
