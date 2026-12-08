@@ -22,9 +22,10 @@ const (
 type responsesWSLimitKind = responseevent.LimitKind
 
 const (
-	responsesWSLimitNone      = responseevent.LimitNone
-	responsesWSLimitTemporary = responseevent.LimitTemporary
-	responsesWSLimitQuota     = responseevent.LimitQuota
+	responsesWSLimitNone       = responseevent.LimitNone
+	responsesWSLimitTemporary  = responseevent.LimitTemporary
+	responsesWSLimitQuota      = responseevent.LimitQuota
+	responsesWSLimitOverloaded = responseevent.LimitOverloaded
 )
 
 func parseResponsesWSRequest(payload []byte) (responsesWSRequest, *RequestError) {

@@ -218,7 +218,7 @@ const getRoutableProviderAccount = `-- name: GetRoutableProviderAccount :one
 SELECT id, provider, credential_type, display_name, credential_ciphertext,
     credential_version, status, fast_mode_enabled, health_status, quota_snapshot,
     quota_checked_at, COALESCE(last_quota_error_code, '') AS last_quota_error_code,
-    cooldown_until, last_success_at, last_failure_at, created_at, updated_at
+    GREATEST(cooldown_until, overload_cooldown_until)::timestamptz AS cooldown_until, last_success_at, last_failure_at, created_at, updated_at
 FROM provider_accounts
 WHERE id = $1
 `
@@ -697,6 +697,7 @@ WHERE EXISTS (SELECT 1 FROM pool_accounts cp JOIN provider_accounts ca ON ca.id 
   AND (a.provider != 'codex' OR current_account.provider != 'codex' OR
        (a.credential_type = current_account.credential_type AND a.fast_mode_enabled = current_account.fast_mode_enabled))
   AND (a.status = 'active' OR (a.status = 'cooling_down' AND a.cooldown_until <= now()))
+  AND (a.overload_cooldown_until IS NULL OR a.overload_cooldown_until <= now())
   AND COALESCE(NULLIF(a.health_status, ''), 'unknown') != 'unhealthy'
 ORDER BY a.id
 FOR UPDATE OF a
@@ -814,8 +815,8 @@ func (q *Queries) ReassignAPIKey(ctx context.Context, arg ReassignAPIKeyParams) 
 const recordRequestSuccess = `-- name: RecordRequestSuccess :exec
 WITH account AS (
     UPDATE provider_accounts SET
-        status = CASE WHEN status IN ('disabled', 'exhausted') THEN status ELSE 'active' END,
-        cooldown_until = CASE WHEN status IN ('disabled', 'exhausted') THEN cooldown_until ELSE NULL END,
+        status = CASE WHEN status IN ('disabled', 'exhausted', 'cooling_down') THEN status ELSE 'active' END,
+        cooldown_until = CASE WHEN status IN ('disabled', 'exhausted', 'cooling_down') THEN cooldown_until ELSE NULL END,
         last_success_at = $1,
         health_status = 'healthy',
         last_checked_at = $1,
@@ -851,7 +852,7 @@ SELECT
     a.id AS account_id, a.provider AS account_provider, a.credential_type,
     a.display_name, a.credential_ciphertext, a.credential_version, a.status,
     a.fast_mode_enabled, a.health_status, a.quota_snapshot, a.quota_checked_at,
-    COALESCE(a.last_quota_error_code, '') AS last_quota_error_code, a.cooldown_until,
+    COALESCE(a.last_quota_error_code, '') AS last_quota_error_code, GREATEST(a.cooldown_until, a.overload_cooldown_until)::timestamptz AS cooldown_until,
     a.last_success_at, a.last_failure_at, a.created_at AS account_created_at,
     a.updated_at AS account_updated_at, pa.enabled AS membership_enabled
 FROM api_keys k
@@ -956,7 +957,7 @@ SELECT
     a.id AS account_id, a.provider AS account_provider, a.credential_type,
     a.display_name, a.credential_ciphertext, a.credential_version, a.status,
     a.fast_mode_enabled, a.health_status, a.quota_snapshot, a.quota_checked_at,
-    COALESCE(a.last_quota_error_code, '') AS last_quota_error_code, a.cooldown_until,
+    COALESCE(a.last_quota_error_code, '') AS last_quota_error_code, GREATEST(a.cooldown_until, a.overload_cooldown_until)::timestamptz AS cooldown_until,
     a.last_success_at, a.last_failure_at, a.created_at AS account_created_at,
     a.updated_at AS account_updated_at, pa.enabled AS membership_enabled
 FROM api_keys k
@@ -1060,7 +1061,7 @@ SELECT a.id, a.provider, a.credential_type, a.display_name, a.credential_ciphert
     a.credential_version, a.status, a.fast_mode_enabled, a.health_status,
     a.quota_snapshot, a.quota_checked_at,
     COALESCE(a.last_quota_error_code, '') AS last_quota_error_code,
-    a.cooldown_until, a.last_success_at, a.last_failure_at,
+    GREATEST(a.cooldown_until, a.overload_cooldown_until)::timestamptz AS cooldown_until, a.last_success_at, a.last_failure_at,
     a.created_at, a.updated_at
 FROM session_bindings s
 JOIN provider_accounts a ON a.id = s.provider_account_id
@@ -1177,6 +1178,7 @@ JOIN pool_accounts pa ON pa.provider_account_id = a.id
 CROSS JOIN global_settings settings
 WHERE NOT (a.id::text = ANY(COALESCE($2::text[], ARRAY[]::text[])))
   AND (a.status = 'active' OR (a.status = 'cooling_down' AND a.cooldown_until <= now()))
+  AND (a.overload_cooldown_until IS NULL OR a.overload_cooldown_until <= now())
   AND COALESCE(NULLIF(a.health_status, ''), 'unknown') != 'unhealthy'
   AND (SELECT count(*) FROM api_key_account_bindings b
       JOIN api_keys k ON k.id = b.api_key_id

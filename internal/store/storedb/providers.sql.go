@@ -229,7 +229,7 @@ SELECT
     id, provider, credential_type, display_name, COALESCE(email, '') AS email,
     credential_ciphertext, credential_version, status, fast_mode_enabled,
     quota_snapshot, quota_checked_at, COALESCE(last_quota_error_code, '') AS last_quota_error_code,
-    cooldown_until, last_success_at, last_failure_at, health_status, last_checked_at,
+    GREATEST(cooldown_until, overload_cooldown_until)::timestamptz AS cooldown_until, last_success_at, last_failure_at, health_status, last_checked_at,
     COALESCE(last_health_error_code, '') AS last_health_error_code,
     consecutive_health_failures, next_health_check_at, created_at, updated_at
 FROM provider_accounts
@@ -364,13 +364,14 @@ const listPoolProviderAccounts = `-- name: ListPoolProviderAccounts :many
 SELECT
     a.id, a.provider, a.credential_type, a.display_name, COALESCE(a.email, '') AS email,
     a.credential_ciphertext, a.credential_version, a.status, a.fast_mode_enabled,
-    a.health_status, a.quota_snapshot, a.cooldown_until, a.last_success_at,
+    a.health_status, a.quota_snapshot, GREATEST(a.cooldown_until, a.overload_cooldown_until)::timestamptz AS cooldown_until, a.last_success_at,
     a.last_failure_at, a.created_at, a.updated_at
 FROM provider_accounts a
 JOIN pool_accounts pa ON pa.provider_account_id = a.id
 WHERE pa.pool_id = $1
   AND pa.enabled
   AND (a.status = 'active' OR (a.status = 'cooling_down' AND a.cooldown_until <= now()))
+  AND (a.overload_cooldown_until IS NULL OR a.overload_cooldown_until <= now())
   AND COALESCE(NULLIF(a.health_status, ''), 'unknown') != 'unhealthy'
 ORDER BY pa.priority, a.id
 `
@@ -441,7 +442,7 @@ SELECT
           AND k.revoked_at IS NULL
           AND (k.expires_at IS NULL OR k.expires_at > now())) AS assigned_api_keys,
     a.quota_snapshot, a.quota_checked_at, COALESCE(a.last_quota_error_code, '') AS last_quota_error_code,
-    a.cooldown_until, a.last_success_at, a.last_failure_at, a.health_status, a.last_checked_at,
+    GREATEST(a.cooldown_until, a.overload_cooldown_until)::timestamptz AS cooldown_until, a.last_success_at, a.last_failure_at, a.health_status, a.last_checked_at,
     COALESCE(a.last_health_error_code, '') AS last_health_error_code,
     a.consecutive_health_failures, a.next_health_check_at, a.created_at, a.updated_at
 FROM provider_accounts a
@@ -672,13 +673,15 @@ func (q *Queries) SetProviderResetCredits(ctx context.Context, arg SetProviderRe
 const setProviderUsageAllowed = `-- name: SetProviderUsageAllowed :execrows
 UPDATE provider_accounts SET
     status = CASE
-        WHEN $1::boolean AND status = 'exhausted' THEN 'active'
+        WHEN $1::boolean AND status = 'exhausted' THEN
+            CASE WHEN overload_cooldown_until > now() THEN 'cooling_down' ELSE 'active' END
         WHEN NOT $1::boolean AND status IN ('active', 'cooling_down', 'exhausted') THEN 'exhausted'
         ELSE status
     END,
     cooldown_until = CASE
-        WHEN ($1::boolean AND status = 'exhausted')
-          OR (NOT $1::boolean AND status IN ('active', 'cooling_down', 'exhausted')) THEN NULL
+        WHEN $1::boolean AND status = 'exhausted' THEN
+            CASE WHEN overload_cooldown_until > now() THEN overload_cooldown_until END
+        WHEN NOT $1::boolean AND status IN ('active', 'cooling_down', 'exhausted') THEN NULL
         ELSE cooldown_until
     END,
     updated_at = now()
@@ -732,8 +735,8 @@ const updateProviderCredentialCAS = `-- name: UpdateProviderCredentialCAS :execr
 UPDATE provider_accounts SET
     credential_ciphertext = $1,
     credential_version = $2,
-    status = CASE WHEN status IN ('disabled', 'exhausted') THEN status ELSE 'active' END,
-    cooldown_until = CASE WHEN status IN ('disabled', 'exhausted') THEN cooldown_until ELSE NULL END,
+    status = CASE WHEN status IN ('disabled', 'exhausted', 'cooling_down') THEN status ELSE 'active' END,
+    cooldown_until = CASE WHEN status IN ('disabled', 'exhausted', 'cooling_down') THEN cooldown_until ELSE NULL END,
     updated_at = now()
 WHERE id = $3 AND credential_version = $4
 `
@@ -811,7 +814,9 @@ func (q *Queries) UpdateProviderEmail(ctx context.Context, arg UpdateProviderEma
 const updateProviderStatus = `-- name: UpdateProviderStatus :execrows
 UPDATE provider_accounts SET
     status = $1,
-    cooldown_until = $2,
+    cooldown_until = CASE WHEN status = 'cooling_down' AND $1 = 'cooling_down'
+        THEN GREATEST(cooldown_until, $2::timestamptz)
+        ELSE $2::timestamptz END,
     last_failure_at = CASE WHEN $1 = 'active' THEN last_failure_at ELSE now() END,
     health_status = CASE WHEN $1 = 'auth_failed' THEN 'unhealthy' WHEN $1 = 'cooling_down' THEN 'healthy' ELSE health_status END,
     last_checked_at = CASE WHEN $1 IN ('auth_failed', 'cooling_down') THEN now() ELSE last_checked_at END,

@@ -24,7 +24,7 @@ SELECT
           AND k.revoked_at IS NULL
           AND (k.expires_at IS NULL OR k.expires_at > now())) AS assigned_api_keys,
     a.quota_snapshot, a.quota_checked_at, COALESCE(a.last_quota_error_code, '') AS last_quota_error_code,
-    a.cooldown_until, a.last_success_at, a.last_failure_at, a.health_status, a.last_checked_at,
+    GREATEST(a.cooldown_until, a.overload_cooldown_until)::timestamptz AS cooldown_until, a.last_success_at, a.last_failure_at, a.health_status, a.last_checked_at,
     COALESCE(a.last_health_error_code, '') AS last_health_error_code,
     a.consecutive_health_failures, a.next_health_check_at, a.created_at, a.updated_at
 FROM provider_accounts a
@@ -34,13 +34,14 @@ ORDER BY a.created_at;
 SELECT
     a.id, a.provider, a.credential_type, a.display_name, COALESCE(a.email, '') AS email,
     a.credential_ciphertext, a.credential_version, a.status, a.fast_mode_enabled,
-    a.health_status, a.quota_snapshot, a.cooldown_until, a.last_success_at,
+    a.health_status, a.quota_snapshot, GREATEST(a.cooldown_until, a.overload_cooldown_until)::timestamptz AS cooldown_until, a.last_success_at,
     a.last_failure_at, a.created_at, a.updated_at
 FROM provider_accounts a
 JOIN pool_accounts pa ON pa.provider_account_id = a.id
 WHERE pa.pool_id = sqlc.arg(pool_id)
   AND pa.enabled
   AND (a.status = 'active' OR (a.status = 'cooling_down' AND a.cooldown_until <= now()))
+  AND (a.overload_cooldown_until IS NULL OR a.overload_cooldown_until <= now())
   AND COALESCE(NULLIF(a.health_status, ''), 'unknown') != 'unhealthy'
 ORDER BY pa.priority, a.id;
 
@@ -49,7 +50,7 @@ SELECT
     id, provider, credential_type, display_name, COALESCE(email, '') AS email,
     credential_ciphertext, credential_version, status, fast_mode_enabled,
     quota_snapshot, quota_checked_at, COALESCE(last_quota_error_code, '') AS last_quota_error_code,
-    cooldown_until, last_success_at, last_failure_at, health_status, last_checked_at,
+    GREATEST(cooldown_until, overload_cooldown_until)::timestamptz AS cooldown_until, last_success_at, last_failure_at, health_status, last_checked_at,
     COALESCE(last_health_error_code, '') AS last_health_error_code,
     consecutive_health_failures, next_health_check_at, created_at, updated_at
 FROM provider_accounts
@@ -160,15 +161,17 @@ SELECT id FROM provider_accounts WHERE id = sqlc.arg(id) FOR UPDATE;
 UPDATE provider_accounts SET
     credential_ciphertext = sqlc.arg(credential_ciphertext),
     credential_version = sqlc.arg(credential_version),
-    status = CASE WHEN status IN ('disabled', 'exhausted') THEN status ELSE 'active' END,
-    cooldown_until = CASE WHEN status IN ('disabled', 'exhausted') THEN cooldown_until ELSE NULL END,
+    status = CASE WHEN status IN ('disabled', 'exhausted', 'cooling_down') THEN status ELSE 'active' END,
+    cooldown_until = CASE WHEN status IN ('disabled', 'exhausted', 'cooling_down') THEN cooldown_until ELSE NULL END,
     updated_at = now()
 WHERE id = sqlc.arg(id) AND credential_version = sqlc.arg(expected_version);
 
 -- name: UpdateProviderStatus :execrows
 UPDATE provider_accounts SET
     status = sqlc.arg(status),
-    cooldown_until = sqlc.narg(cooldown_until),
+    cooldown_until = CASE WHEN status = 'cooling_down' AND sqlc.arg(status) = 'cooling_down'
+        THEN GREATEST(cooldown_until, sqlc.narg(cooldown_until)::timestamptz)
+        ELSE sqlc.narg(cooldown_until)::timestamptz END,
     last_failure_at = CASE WHEN sqlc.arg(status) = 'active' THEN last_failure_at ELSE now() END,
     health_status = CASE WHEN sqlc.arg(status) = 'auth_failed' THEN 'unhealthy' WHEN sqlc.arg(status) = 'cooling_down' THEN 'healthy' ELSE health_status END,
     last_checked_at = CASE WHEN sqlc.arg(status) IN ('auth_failed', 'cooling_down') THEN now() ELSE last_checked_at END,
@@ -181,13 +184,15 @@ WHERE id = sqlc.arg(id);
 -- name: SetProviderUsageAllowed :execrows
 UPDATE provider_accounts SET
     status = CASE
-        WHEN sqlc.arg(allowed)::boolean AND status = 'exhausted' THEN 'active'
+        WHEN sqlc.arg(allowed)::boolean AND status = 'exhausted' THEN
+            CASE WHEN overload_cooldown_until > now() THEN 'cooling_down' ELSE 'active' END
         WHEN NOT sqlc.arg(allowed)::boolean AND status IN ('active', 'cooling_down', 'exhausted') THEN 'exhausted'
         ELSE status
     END,
     cooldown_until = CASE
-        WHEN (sqlc.arg(allowed)::boolean AND status = 'exhausted')
-          OR (NOT sqlc.arg(allowed)::boolean AND status IN ('active', 'cooling_down', 'exhausted')) THEN NULL
+        WHEN sqlc.arg(allowed)::boolean AND status = 'exhausted' THEN
+            CASE WHEN overload_cooldown_until > now() THEN overload_cooldown_until END
+        WHEN NOT sqlc.arg(allowed)::boolean AND status IN ('active', 'cooling_down', 'exhausted') THEN NULL
         ELSE cooldown_until
     END,
     updated_at = now()

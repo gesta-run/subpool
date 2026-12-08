@@ -572,6 +572,11 @@ func (s *Server) retryRefreshedAccount(r *http.Request, route domain.KeyRoute, r
 }
 
 func (s *Server) evaluateResponse(ctx context.Context, keyID, accountID string, resp *adapter.Response) (*adapter.Response, retryReason, bool) {
+	if !resp.ModelScopedLimit() && overloadedProviderResponse(resp.Response) {
+		s.recordProviderStreamLimit(accountID, responseevent.LimitOverloaded)
+		drainAndClose(resp.Response)
+		return nil, retryProvider5xx, false
+	}
 	if resp.StatusCode == http.StatusTooManyRequests || resp.ModelScopedLimit() {
 		retryAt := retryAfter(resp.Header, s.now())
 		modelScoped := resp.ModelScopedLimit()
@@ -625,6 +630,8 @@ func (s *Server) recordProviderStreamLimit(accountID string, limit responseevent
 	var err error
 	if limit == responseevent.LimitQuota {
 		err = s.store.SetProviderUsageAllowed(ctx, accountID, false)
+	} else if limit == responseevent.LimitOverloaded {
+		_, err = s.store.RecordProviderOverload(ctx, accountID, s.now())
 	} else {
 		retryAt := s.now().Add(time.Minute)
 		err = s.store.UpdateProviderStatus(ctx, accountID, domain.AccountCoolingDown, &retryAt)
@@ -745,6 +752,16 @@ func unsupportedModelResponse(resp *http.Response) bool {
 	return strings.Contains(message, "model") && strings.Contains(message, "not available for this endpoint")
 }
 
+func overloadedProviderResponse(resp *http.Response) bool {
+	if resp.StatusCode < 400 || resp.Body == nil {
+		return false
+	}
+	original := resp.Body
+	prefix, err := io.ReadAll(io.LimitReader(original, 64<<10))
+	resp.Body = &replayReadCloser{Reader: io.MultiReader(bytes.NewReader(prefix), original), closer: original}
+	return err == nil && responseevent.ClassifyLimit(prefix) == responseevent.LimitOverloaded
+}
+
 func (s *Server) credentials(account domain.ProviderAccount) (adapter.Credentials, error) {
 	plaintext, err := s.cipher.Decrypt(account.CredentialCiphertext)
 	if err != nil {
@@ -786,7 +803,7 @@ func isImageRequest(kind string) bool {
 }
 
 func accountHealthy(account domain.ProviderAccount, now time.Time) bool {
-	if account.HealthStatus == domain.HealthUnhealthy {
+	if account.HealthStatus == domain.HealthUnhealthy || account.CooldownUntil != nil && now.Before(*account.CooldownUntil) {
 		return false
 	}
 	if len(account.QuotaSnapshot) > 0 {

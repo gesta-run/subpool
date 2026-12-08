@@ -70,6 +70,7 @@ type RoutingStore interface {
 	ReassignAPIKey(context.Context, string, string, []string) (domain.ProviderAccount, error)
 	UpdateProviderStatus(context.Context, string, string, *time.Time) error
 	SetProviderUsageAllowed(context.Context, string, bool) error
+	RecordProviderOverload(context.Context, string, time.Time) (*time.Time, error)
 }
 
 func scopeAllowed(scopes []string, required string) bool {
