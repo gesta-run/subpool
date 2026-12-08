@@ -286,6 +286,27 @@ Health, cooldown, fast-mode compatibility and key-capacity checks still apply.
 Initial allocation and retry/failover selection use the same tier preference;
 request counts are not guaranteed to be equal.
 
+Upstream overload errors in Responses HTTP streams, JSON responses, WebSocket
+upgrades and native or bridged WebSocket events count toward an account-wide
+rolling window. Five failed upstream attempts within one minute put the account
+into `cooling_down` for 30 minutes. The counter is stored in PostgreSQL and shared across service
+instances; repeated error frames in one attempt count once. Quota probes do not
+prove that inference works. Successful quota probes, credential refreshes and
+in-flight request successes cannot clear this cooldown. Overloads do not mark
+quota exhausted or permanently disable an account. Existing quota,
+authentication and client-error handling remains separate.
+
+The overload deadline is independent of quota and authentication status. Every
+routing path honors it even if another status changes during recovery. Native
+WebSocket turns retain their attempted accounts across failovers, including
+initial upgrade failures, and try at most eight accounts without revisiting one.
+
+During cooldown, new requests use other eligible accounts. Existing response
+chains retain their account binding; they are never replayed on another account.
+After 30 minutes the account becomes eligible again under the existing health
+and quota rules. Structured overload logs contain only account IDs, failure
+counts and cooldown times, without request content or credentials.
+
 `subpool_codex_quota_routing_switches_total` counts committed default-binding
 changes and resets on process restart, like the routing observation counters.
 Compare quota snapshots and failures over time; request counts alone do not

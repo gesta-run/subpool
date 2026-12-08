@@ -50,6 +50,7 @@ type responsesWSSession struct {
 	native          bool
 	pinned          bool
 	nativeSwitching bool
+	nativeAttempts  []string
 	lastActive      atomic.Int64
 
 	mu        sync.Mutex
@@ -83,6 +84,7 @@ type responsesWSTurn struct {
 	forwarded     bool
 	finished      bool
 	limitRecorded bool
+	attempted     []string
 	usageRecorded bool
 	noSession     bool
 	releaseBody   func()
@@ -108,6 +110,8 @@ func (s *responsesWSSession) recordBridgeLimit(turn *responsesWSTurn, limit resp
 	var err error
 	if limit == responseevent.LimitQuota {
 		err = s.hub.backend.RoutingStore().SetProviderUsageAllowed(ctx, accountID, false)
+	} else if limit == responseevent.LimitOverloaded {
+		_, err = s.hub.backend.RoutingStore().RecordProviderOverload(ctx, accountID, s.hub.backend.Now())
 	} else {
 		retryAt := s.hub.backend.Now().Add(time.Minute)
 		err = s.hub.backend.RoutingStore().UpdateProviderStatus(ctx, accountID, domain.AccountCoolingDown, &retryAt)
@@ -329,6 +333,9 @@ func (s *responsesWSSession) pinNativeAccount(route domain.KeyRoute, first domai
 				_ = conn.CloseNow()
 				return false, &RequestError{http.StatusServiceUnavailable, "WebSocket session is closing", "server_error"}
 			}
+			s.mu.Lock()
+			s.nativeAttempts = attempted
+			s.mu.Unlock()
 			if !s.startWorker(s.readUpstream) {
 				_ = conn.CloseNow()
 				return false, &RequestError{http.StatusServiceUnavailable, "WebSocket session is closing", "server_error"}
@@ -345,6 +352,16 @@ func (s *responsesWSSession) pinNativeAccount(route domain.KeyRoute, first domai
 		account = next
 	}
 	return false, &RequestError{http.StatusServiceUnavailable, "no eligible account", "subpool_no_eligible_account"}
+}
+
+var errResponsesWSOverloaded = errors.New("provider WebSocket upgrade overloaded")
+
+func (s *responsesWSSession) recordNativeOverload(accountID string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if _, err := s.hub.backend.RoutingStore().RecordProviderOverload(ctx, accountID, s.hub.backend.Now()); err != nil {
+		slog.Error("provider overload update failed", "account_id", accountID, "error", err)
+	}
 }
 
 func (s *responsesWSSession) dialCodex(account domain.ProviderAccount, model string) (*websocket.Conn, domain.ProviderAccount, bool, *RequestError) {
@@ -372,6 +389,9 @@ func (s *responsesWSSession) dialCodex(account domain.ProviderAccount, model str
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
 		_ = s.hub.backend.RoutingStore().UpdateProviderStatus(s.ctx, account.ID, domain.AccountAuthFailed, nil)
 		return nil, account, true, &RequestError{http.StatusUnauthorized, "provider authentication failed", "provider_authentication_error"}
+	case errors.Is(err, errResponsesWSOverloaded):
+		s.recordNativeOverload(account.ID)
+		return nil, account, true, &RequestError{http.StatusServiceUnavailable, "provider is overloaded", "provider_error"}
 	case status == http.StatusTooManyRequests:
 		retryAt := s.hub.backend.RetryAfter(headers)
 		_ = s.hub.backend.RoutingStore().UpdateProviderStatus(s.ctx, account.ID, domain.AccountCoolingDown, &retryAt)
@@ -411,8 +431,11 @@ func (s *responsesWSSession) dialCodexOnce(account domain.ProviderAccount, model
 			status = response.StatusCode
 			responseHeaders = response.Header.Clone()
 			if response.Body != nil {
-				_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 8<<10))
+				body, readErr := io.ReadAll(io.LimitReader(response.Body, 8<<10))
 				_ = response.Body.Close()
+				if readErr == nil && responseevent.ClassifyLimit(body) == responseevent.LimitOverloaded {
+					err = errors.Join(err, errResponsesWSOverloaded)
+				}
 			}
 		}
 		return nil, status, responseHeaders, err
@@ -518,6 +541,11 @@ func (s *responsesWSSession) reserveTurn(request responsesWSRequest, payload []b
 		s.hub.releaseAccountTurn(accountID)
 		return nil, &RequestError{http.StatusServiceUnavailable, "provider account failover is in progress", "provider_error"}
 	}
+	turn.attempted = []string{accountID}
+	if s.native && len(s.nativeAttempts) > 0 {
+		turn.attempted = s.nativeAttempts
+		s.nativeAttempts = nil
+	}
 	if request.StreamID != nil {
 		s.named[streamID] = struct{}{}
 	}
@@ -583,99 +611,6 @@ func (s *responsesWSSession) readUpstream() {
 			return
 		}
 	}
-}
-
-func (s *responsesWSSession) retryNativeLimitedTurn(turn *responsesWSTurn, failedUpstream *websocket.Conn, limitKind responsesWSLimitKind) bool {
-	s.hub.upstreamFailures.Add(1)
-	s.mu.Lock()
-	failedAccount := s.account
-	ownsSwitch := s.native && s.upstream == failedUpstream && !s.nativeSwitching
-	retrySafe := ownsSwitch && turn != nil && !turn.finished && !turn.continuation && !turn.forwarded && s.pending == 1
-	if ownsSwitch {
-		s.nativeSwitching = true
-	}
-	s.mu.Unlock()
-
-	slog.Warn("provider WebSocket limit received", "account_id", failedAccount.ID, "api_key_id", s.keyID, "limit_kind", limitKind)
-	if limitKind == responsesWSLimitQuota {
-		_ = s.hub.backend.RoutingStore().SetProviderUsageAllowed(s.ctx, failedAccount.ID, false)
-	} else {
-		retryAt := s.hub.backend.Now().Add(time.Minute)
-		_ = s.hub.backend.RoutingStore().UpdateProviderStatus(s.ctx, failedAccount.ID, domain.AccountCoolingDown, &retryAt)
-	}
-	attempted := []string{failedAccount.ID}
-	next, err := s.hub.backend.RoutingStore().ReassignAPIKey(s.ctx, s.keyID, s.poolID, attempted)
-	if err != nil || !retrySafe {
-		return false
-	}
-
-	for len(attempted) < maxProviderAttempts {
-		attempted = append(attempted, next.ID)
-		if next.Provider != "" && next.Provider != domain.ProviderCodex {
-			break
-		}
-		conn, account, retry, requestErr := s.dialCodex(next, turn.model)
-		if requestErr == nil {
-			payload, payloadErr := s.hub.backend.NormalizeCodexRequest(turn.raw, account)
-			if payloadErr != nil {
-				_ = conn.CloseNow()
-				s.hub.backend.RecordHealthFailure(s.ctx, account.ID, "websocket_request_normalization_failed")
-			} else if !s.hub.reserveAccountTurn(account.ID) {
-				_ = conn.CloseNow()
-			} else {
-				if !s.transferNativeAccount(turn, failedUpstream, conn, account) {
-					s.hub.releaseAccountTurn(account.ID)
-					_ = conn.CloseNow()
-					return false
-				}
-				writeCtx, cancel := context.WithTimeout(s.ctx, responsesWSWriteTimeout)
-				writeErr := conn.Write(writeCtx, websocket.MessageText, payload)
-				cancel()
-				if writeErr == nil {
-					s.finishNativeSwitch()
-					_ = failedUpstream.CloseNow()
-					slog.Info("provider WebSocket turn failed over", "from_account_id", failedAccount.ID, "to_account_id", account.ID, "api_key_id", s.keyID)
-					return true
-				}
-				_ = failedUpstream.CloseNow()
-				_ = conn.CloseNow()
-				s.hub.upstreamFailures.Add(1)
-				s.hub.backend.RecordHealthFailure(s.ctx, account.ID, "websocket_write_failed")
-				s.sendError(turn.streamID, "provider_error", "provider WebSocket failover failed")
-				s.close(websocket.StatusInternalError, "upstream write failed")
-				return true
-			}
-		}
-		if requestErr != nil && !retry || len(attempted) >= maxProviderAttempts {
-			break
-		}
-		next, err = s.hub.backend.RoutingStore().ReassignAPIKey(s.ctx, s.keyID, s.poolID, attempted)
-		if err != nil {
-			break
-		}
-	}
-	return false
-}
-
-func (s *responsesWSSession) transferNativeAccount(turn *responsesWSTurn, failed, replacement *websocket.Conn, account domain.ProviderAccount) bool {
-	s.mu.Lock()
-	if s.closed || !s.native || !s.nativeSwitching || s.upstream != failed || turn.finished || turn.forwarded || s.pending != 1 {
-		s.mu.Unlock()
-		return false
-	}
-	previousID := turn.accountID
-	s.account = account
-	s.upstream = replacement
-	turn.accountID = account.ID
-	s.mu.Unlock()
-	s.hub.releaseAccountTurn(previousID)
-	return true
-}
-
-func (s *responsesWSSession) finishNativeSwitch() {
-	s.mu.Lock()
-	s.nativeSwitching = false
-	s.mu.Unlock()
 }
 
 func (s *responsesWSSession) startInitialBridge(turn *responsesWSTurn, route domain.KeyRoute, canFailover bool) {

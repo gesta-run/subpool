@@ -12,6 +12,7 @@ const (
 	LimitNone LimitKind = iota
 	LimitTemporary
 	LimitQuota
+	LimitOverloaded
 )
 
 func SSEData(line []byte) []byte {
@@ -91,11 +92,24 @@ func ClassifyLimit(data []byte) LimitKind {
 			return LimitQuota
 		}
 	}
-	for _, signal := range []string{event.Code, errorType, errorCode, responseType, responseCode} {
+	signals := []string{event.Code, errorType, errorCode, responseType, responseCode}
+	for i, signal := range signals {
 		normalized := strings.ToLower(strings.NewReplacer("-", "_", " ", "_").Replace(signal))
+		signals[i] = normalized
 		if strings.Contains(normalized, "usage_limit") || strings.Contains(normalized, "quota") {
 			return LimitQuota
 		}
+	}
+	for _, normalized := range signals {
+		switch normalized {
+		case "server_is_overloaded", "server_overloaded", "model_capacity_exceeded", "engine_overloaded":
+			return LimitOverloaded
+		}
+	}
+	if strings.Contains(message, "servers are currently overloaded") || strings.Contains(message, "model is at capacity") {
+		return LimitOverloaded
+	}
+	for _, normalized := range signals {
 		if strings.Contains(normalized, "rate_limit") {
 			return LimitTemporary
 		}

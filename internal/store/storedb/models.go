@@ -179,6 +179,12 @@ type ProviderAccount struct {
 	LastQuotaErrorCode              *string
 	OpenaiBillingSlotAt             pgtype.Timestamptz
 	OpenaiBillingRetryAt            pgtype.Timestamptz
+	OverloadCooldownUntil           pgtype.Timestamptz
+}
+
+type ProviderOverloadWindow struct {
+	ProviderAccountID string
+	Failures          []pgtype.Timestamptz
 }
 
 type ProviderRequestEvent struct {

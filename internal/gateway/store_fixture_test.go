@@ -37,8 +37,16 @@ type fakeStore struct {
 	usageEvents             map[string]struct{}
 	requestEvents           map[string]string
 	healthFailureCodes      []string
+	overloadAccounts        []string
 	availabilityUpdates     []providerAvailabilityUpdate
 	sessionSavedSignal      chan struct{}
+}
+
+func (f *fakeStore) RecordProviderOverload(_ context.Context, accountID string, _ time.Time) (*time.Time, error) {
+	f.settingsMu.Lock()
+	defer f.settingsMu.Unlock()
+	f.overloadAccounts = append(f.overloadAccounts, accountID)
+	return nil, nil
 }
 
 func (f *fakeStore) GetSettings(context.Context) (domain.Settings, error) {
