@@ -13,8 +13,9 @@ import (
 )
 
 type Model struct {
-	Model string `json:"model"`
-	Turns int64  `json:"turns"`
+	Model  string `json:"model"`
+	Turns  int64  `json:"turns"`
+	Tokens int64  `json:"tokens"`
 }
 
 type Employee struct {
@@ -22,13 +23,15 @@ type Employee struct {
 	Name   string  `json:"name"`
 	Email  string  `json:"email"`
 	Models []Model `json:"models"`
+	Agents []Model `json:"agents"`
 }
 
 type Snapshot struct {
-	Start       time.Time  `json:"start"`
-	End         time.Time  `json:"end"`
-	GeneratedAt time.Time  `json:"generated_at"`
-	Employees   []Employee `json:"employees"`
+	Start           time.Time  `json:"start"`
+	End             time.Time  `json:"end"`
+	GeneratedAt     time.Time  `json:"generated_at"`
+	TokensAvailable bool       `json:"tokens_available"`
+	Employees       []Employee `json:"employees"`
 }
 
 type Client struct {
@@ -102,13 +105,13 @@ func (c *Client) fetch(ctx context.Context, start, end time.Time) (Snapshot, err
 func validate(s Snapshot) error {
 	seen := map[string]bool{}
 	for _, e := range s.Employees {
-		if e.ID == "" || seen[e.ID] || len(e.Models) > 200 {
+		if e.ID == "" || seen[e.ID] || len(e.Models) > 200 || len(e.Agents) > 200 {
 			return fmt.Errorf("invalid Gesta employee report")
 		}
 		seen[e.ID] = true
 		var total int64
-		for _, m := range e.Models {
-			if m.Turns < 0 || m.Turns > 1_000_000_000 {
+		for _, m := range append(append([]Model(nil), e.Models...), e.Agents...) {
+			if m.Tokens < 0 || m.Tokens > 1_000_000_000_000_000 || m.Turns < 0 || m.Turns > 1_000_000_000 {
 				return fmt.Errorf("invalid Gesta model count")
 			}
 			total += m.Turns

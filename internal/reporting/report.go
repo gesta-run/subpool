@@ -20,6 +20,7 @@ type Employee struct {
 
 type EmployeeRow struct {
 	Name, Requests, Share string
+	Count                 int64
 }
 
 type Account struct {
@@ -48,6 +49,7 @@ type ResetResult struct {
 }
 type Report struct {
 	ModelUsage                    modelusage.View
+	OtherCallers                  []EmployeeRow
 	Date, Time, Zone, Window, URL string
 	NoticeTitle, Notice           string
 	ResetResults                  []ResetResult
@@ -87,7 +89,7 @@ func NewReport(c Config, accounts []Account, start, end, now time.Time, partial 
 			if a.Requests > 0 {
 				share = fmt.Sprintf("%.1f%%", float64(employee.Requests)*100/float64(a.Requests))
 			}
-			row.Employees = append(row.Employees, EmployeeRow{Name: c.People.Name(employee.Name), Requests: number(employee.Requests), Share: share})
+			row.Employees = append(row.Employees, EmployeeRow{Name: c.People.Name(employee.Name), Requests: number(employee.Requests), Share: share, Count: employee.Requests})
 		}
 		fillQuota(&row, a, now, c.Location)
 		fillCredits(&row, a, now, c.Location)
