@@ -390,3 +390,45 @@ func TestEmployeeSharesUseAccountTotalAndEscapeNames(t *testing.T) {
 		t.Fatal("employee column missing or employee name was not escaped")
 	}
 }
+
+func TestLeaderboardMergesVerifiedIdentitiesAndKeepsGatewayCallsSeparate(t *testing.T) {
+	c := fixtureConfig()
+	var err error
+	c.People, err = people.Parse(`{"names":{"id-a":"Alex Morgan","am":"Alex Morgan","bj":"Bob Jones"},"merge":{"id-alt":"id-a"}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	snapshot := modelusage.Snapshot{TokensAvailable: true, Employees: []modelusage.Employee{
+		{ID: "id-alt", Name: "alternate", Models: []modelusage.Model{{Model: "gpt-6.1-sol", Turns: 5, Tokens: 2_000_000}}, Agents: []modelusage.Model{{Model: "codex", Turns: 5, Tokens: 2_000_000}}},
+		{ID: "id-a", Name: "am", Models: []modelusage.Model{{Model: "gpt-6.1-sol", Turns: 3, Tokens: 1_000_000}}, Agents: []modelusage.Model{{Model: "codex", Turns: 3, Tokens: 1_000_000}}},
+		{ID: "id-b", Name: "bj", Models: []modelusage.Model{{Model: "claude-opus-5-5", Turns: 2, Tokens: 4_000_000}}},
+	}}
+	r := NewReport(c, []Account{{Name: "Subscription", Requests: 9, Employees: []Employee{{Name: "am", Requests: 7}, {Name: "Recap service", Requests: 2}}}}, now.Add(-time.Hour), now, now, false, 0)
+	s := &Service{Config: c, ModelUsage: fixedModelSource{snapshot}}
+	s.fillModelUsage(context.Background(), &r, now.Add(-time.Hour), now)
+	v := r.ModelUsage
+	if !v.Leaderboard || v.Tokens != "7.00M" || v.Turns != "10" || len(v.Employees) != 2 || v.Employees[0].Name != "Bob Jones" || v.Employees[0].Calls != "0" || v.Employees[1].Name != "Alex Morgan" || v.Employees[1].Turns != "8" || v.Employees[1].Calls != "7" || v.Employees[1].Agents != "Codex 8" {
+		t.Fatalf("invalid leaderboard: %+v", v)
+	}
+	if len(r.OtherCallers) != 1 || r.OtherCallers[0].Requests != "2" {
+		t.Fatalf("invalid other callers: %+v", r.OtherCallers)
+	}
+	m, err := Render(c, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{m.HTML, m.Text} {
+		for _, expected := range []string{"Team leaderboard", "7.00M", "Alex Morgan", "Bob Jones", "Recap service", "0 SubPool calls"} {
+			if !strings.Contains(body, expected) {
+				t.Errorf("missing %q", expected)
+			}
+		}
+		if strings.Contains(body, "alternate") || strings.Contains(body, "ZgotmplZ") {
+			t.Fatal("unexpected identity or invalid template value")
+		}
+	}
+	if len(snapshot.Employees[1].Models) != 1 {
+		t.Fatal("cached snapshot mutated")
+	}
+}

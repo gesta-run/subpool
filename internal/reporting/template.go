@@ -15,6 +15,7 @@ var emailTemplateSource string
 
 var emailTemplate = template.Must(template.New("report").Funcs(template.FuncMap{
 	"formatNumber":       number,
+	"rank":               func(i int) int { return i + 1 },
 	"allResetsSucceeded": allResetsSucceeded,
 	"compactCapacity":    compactCapacity,
 }).Parse(emailTemplateSource))
@@ -51,6 +52,19 @@ func Render(c Config, r Report) (Message, error) {
 	if r.Partial {
 		text.WriteString("Partial first-day report: only the reporting window below is included. Earlier requests are not included.\n\n")
 	}
+	if r.ModelUsage.Leaderboard {
+		fmt.Fprintf(&text, "%s recorded tokens · %s turns · %s SubPool calls\n\nTeam leaderboard\n", r.ModelUsage.Tokens, r.ModelUsage.Turns, number(r.Total))
+		for i, e := range r.ModelUsage.Employees {
+			fmt.Fprintf(&text, "%d. %s · %s tokens · %s turns · %s SubPool calls\n", i+1, e.Name, e.Tokens, e.Turns, e.Calls)
+			if len(e.Models) > 0 {
+				fmt.Fprintf(&text, "   %d models · %s · %s of turns\n", e.ModelCount, e.TopModel, e.TopShare)
+			}
+			if e.Agents != "" {
+				fmt.Fprintln(&text, "   "+e.Agents)
+			}
+		}
+		text.WriteString("Recorded tokens include cache reads and writes and captured direct usage.\n\nAccount capacity\n")
+	}
 	for _, a := range r.Rows {
 		fmt.Fprintf(&text, "%s: %s · %s | Capacity left: %s", a.Name, a.Requests, a.Share, a.Remaining)
 		if a.Reset != "" {
@@ -66,12 +80,23 @@ func Render(c Config, r Report) (Message, error) {
 				fmt.Fprintln(&text, "  "+a.CreditExpiry)
 			}
 		}
-		for _, employee := range a.Employees {
-			fmt.Fprintf(&text, "  %s: %s · %s\n", employee.Name, employee.Requests, employee.Share)
+		if !r.ModelUsage.Leaderboard {
+			for _, employee := range a.Employees {
+				fmt.Fprintf(&text, "  %s: %s · %s\n", employee.Name, employee.Requests, employee.Share)
+			}
 		}
 	}
 	fmt.Fprintf(&text, "\n%s recorded calls in this reporting window.\n", number(r.Total))
-	writeModelUsageText(&text, r.ModelUsage)
+	if r.ModelUsage.Leaderboard {
+		if len(r.OtherCallers) > 0 {
+			text.WriteString("\nAutomation & other callers\n")
+			for _, c := range r.OtherCallers {
+				fmt.Fprintf(&text, "%s: %s SubPool calls\n", c.Name, c.Requests)
+			}
+		}
+	} else {
+		writeModelUsageText(&text, r.ModelUsage)
+	}
 	fmt.Fprintf(&text, "\nReporting window: %s · %s\nCounts cover recorded calls through currently enabled SubPool accounts. Employee percentages are within each account; shared keys identify the key owner. Direct usage outside SubPool is excluded. Remaining capacity includes direct usage.\n", r.Window, r.Zone)
 	if r.Unattributed > 0 {
 		fmt.Fprintf(&text, "Calls without retained account attribution: %s (%s). These are included in the total and percentage denominator.\n", number(r.Unattributed), r.UnattributedShare)

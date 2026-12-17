@@ -9,6 +9,7 @@ import (
 
 type Directory struct {
 	Names    map[string]string `json:"names"`
+	Merge    map[string]string `json:"merge"`
 	Excluded []string          `json:"excluded"`
 }
 
@@ -35,6 +36,20 @@ func Parse(raw string) (Directory, error) {
 	for i, alias := range d.Excluded {
 		d.Excluded[i] = normalize(alias)
 	}
+	merged := map[string]string{}
+	for source, target := range d.Merge {
+		source, target = normalize(source), normalize(target)
+		if source == "" || target == "" || source == target {
+			return Directory{}, fmt.Errorf("invalid report identity merge")
+		}
+		merged[source] = target
+	}
+	for _, target := range merged {
+		if _, chained := merged[target]; chained {
+			return Directory{}, fmt.Errorf("report identity merges must target a canonical ID")
+		}
+	}
+	d.Merge = merged
 	return d, nil
 }
 

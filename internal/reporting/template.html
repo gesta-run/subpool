@@ -23,8 +23,8 @@
 <div style="margin:0 0 26px;font-size:30px;line-height:1;font-weight:800;letter-spacing:-1.4px">sub<span style="color:#0768fa">pool</span></div>
 <h1 class="report-title" style="margin:0 0 12px;font-size:28px;line-height:1.18;letter-spacing:-0.7px;font-weight:700">Team usage overview</h1>
 <p style="margin:0;color:#637087;font-size:15px;line-height:1.6">{{.Date}} · {{.Window}}<br>{{if eq .Zone "Asia/Shanghai"}}Beijing time · UTC+8{{else}}{{.Zone}}{{end}}</p>
-<h2 style="margin:25px 0 0;font-size:21px;line-height:1.4;letter-spacing:-0.3px">Account usage</h2>
-<p style="margin:17px 0 23px;font-size:16px;line-height:1.5;color:#637087"><strong style="color:#172236">{{formatNumber .Total}} recorded calls</strong> · {{len .Rows}} accounts</p>
+{{if not .ModelUsage.Leaderboard}}<h2 style="margin:25px 0 0;font-size:21px;line-height:1.4;letter-spacing:-0.3px">Account usage</h2>
+<p style="margin:17px 0 23px;font-size:16px;line-height:1.5;color:#637087"><strong style="color:#172236">{{formatNumber .Total}} recorded calls</strong> · {{len .Rows}} accounts</p>{{end}}
 
 {{if .NoticeTitle}}
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-bottom:24px"><tr><td style="padding:17px 16px;border-radius:12px;background:{{if .ResetResults}}{{if allResetsSucceeded .ResetResults}}#f0f9f4{{else}}#fff7eb{{end}}{{else}}#edf4ff{{end}}">
@@ -43,21 +43,38 @@
 {{end}}
 
 {{if .Partial}}<p style="margin:0 0 20px;font-size:15px;line-height:1.6;color:#637087">Partial first-day report: only {{.Window}} is included. Earlier requests are not included.</p>{{end}}
+{{if .ModelUsage.Leaderboard}}
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#005eff;color:#fff;border-radius:14px;margin:22px 0 26px"><tr>
+<td width="33%" align="center" style="padding:17px 3px"><strong style="font-size:23px">{{.ModelUsage.Tokens}}</strong><br><span style="font-size:12px">Tokens</span></td>
+<td width="34%" align="center" style="padding:17px 3px"><strong style="font-size:23px">{{.ModelUsage.Turns}}</strong><br><span style="font-size:12px">Turns</span></td>
+<td width="33%" align="center" style="padding:17px 3px"><strong style="font-size:23px">{{formatNumber .Total}}</strong><br><span style="font-size:12px">SubPool calls</span></td></tr></table>
+<h2 style="margin:0 0 8px;font-size:21px">Team leaderboard</h2>
+<p style="margin:0 0 8px;color:#637087;font-size:13px">{{len .ModelUsage.Employees}} people · Ranked by recorded tokens</p>
+{{range $i,$e := .ModelUsage.Employees}}
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="border-bottom:1px solid #e2e8f0"><tr><td style="padding:15px 0">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td style="font-size:16px;font-weight:700;overflow-wrap:break-word">{{rank $i}}. {{.Name}}</td><td align="right" style="font-size:18px;font-weight:700;white-space:nowrap">{{.Tokens}}</td></tr></table>
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#e9eef6;margin:8px 0;height:6px;border-radius:4px"><tr>{{if gt .TokenCount 0}}<td width="{{.TokenShare}}%" style="background:#005eff;height:6px;border-radius:4px"></td>{{end}}<td style="height:6px"></td></tr></table>
+<div style="font-size:13px;color:#637087;line-height:1.65">{{if .Models}}Top model <strong style="color:#172236">{{.TopModel}}</strong> · {{.TopShare}} of turns{{else}}No turns recorded{{end}}<br>{{.Turns}} turns · {{.Calls}} SubPool calls<br>{{.ModelCount}} models{{if .Agents}} · {{.Agents}}{{end}}</div>
+</td></tr></table>
+{{end}}
+<p style="font-size:12px;color:#637087;line-height:1.6;margin:13px 0 24px">Recorded tokens include cache reads and writes and captured direct usage. SubPool calls count gateway requests. Uncaptured usage is excluded.</p>
+<h2 style="margin:0 0 13px;font-size:21px">Account capacity</h2>
+{{end}}
 {{range .Rows}}
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-bottom:18px;border:1px solid #e2e8f0;border-radius:14px"><tr><td class="account-content" style="padding:20px 16px">
 <h2 style="margin:0;font-size:18px;line-height:1.45;letter-spacing:-0.3px;font-weight:700;overflow-wrap:break-word">{{.Name}}</h2>
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:15px 0 11px"><tr>
-<td class="request-value" style="font-size:24px;font-weight:700;letter-spacing:-0.8px;white-space:nowrap;vertical-align:bottom;padding-right:10px">{{.Requests}} · {{.Share}}</td>
+<td class="request-value" style="font-size:24px;font-weight:700;letter-spacing:-0.8px;white-space:nowrap;vertical-align:bottom;padding-right:10px">{{.Requests}}{{if $.ModelUsage.Leaderboard}} calls{{else}} · {{.Share}}{{end}}</td>
 <td align="right" style="white-space:nowrap;vertical-align:bottom"><div style="margin-bottom:3px;font-size:13px;color:#637087">{{if .BalanceEstimated}}Estimated remaining{{else}}Remaining{{end}}</div><div style="font-size:{{if gt (len .Remaining) 7}}16px{{else}}26px{{end}};line-height:1.1;font-weight:700;letter-spacing:-0.7px">{{.Remaining}}</div></td>
 </tr></table>
 {{if and (ne .Remaining "Unavailable") (not .HideBar)}}<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="height:6px;background:#e9eef6;border-radius:4px"><tr><td width="{{.Bar}}%" style="height:6px;background:#0768fa;border-radius:4px"></td>{{if lt .Bar 100}}<td style="height:6px"></td>{{end}}</tr></table>{{end}}
 {{if .Reset}}<p style="margin:10px 0 0;color:#637087;font-size:14px;line-height:1.6">{{.Reset}}</p>{{end}}
 {{if .BalanceUpdated}}<p style="margin:4px 0 0;color:#637087;font-size:13px;line-height:1.6">{{.BalanceUpdated}}</p>{{end}}
-<div style="height:1px;background:#edf0f5;margin:17px 0 14px"></div>
+{{if not $.ModelUsage.Leaderboard}}<div style="height:1px;background:#edf0f5;margin:17px 0 14px"></div>
 <p style="margin:0 0 7px;font-size:13px;line-height:1.5;color:#637087">Employee requests</p>
 <table width="100%" cellspacing="0" cellpadding="0" border="0" style="font-size:16px;line-height:1.6">
 {{range .Employees}}<tr><td style="padding:4px 10px 4px 0;color:#344156;overflow-wrap:break-word">{{.Name}}</td><td align="right" style="padding:4px 0;white-space:nowrap;font-variant-numeric:tabular-nums">{{.Requests}} · {{.Share}}</td></tr>{{else}}<tr><td style="padding:4px 0;color:#637087">—</td></tr>{{end}}
-</table>
+</table>{{end}}
 {{if .AICredits}}
 <div style="height:1px;background:#edf0f5;margin:17px 0 14px"></div>
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr>
@@ -69,7 +86,11 @@
 </td></tr></table>
 {{end}}
 
-{{if .ModelUsage.Enabled}}
+{{if .ModelUsage.Leaderboard}}
+{{if .OtherCallers}}<h2 style="margin:24px 0 10px;font-size:21px">Automation &amp; other callers</h2>
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="font-size:14px;color:#172236">{{range .OtherCallers}}<tr><td style="padding:5px 0">{{.Name}}</td><td align="right">{{.Requests}} SubPool calls</td></tr>{{end}}</table>
+<p style="font-size:12px;color:#637087">Included in gateway totals.</p>{{end}}
+{{else if .ModelUsage.Enabled}}
 <div style="height:1px;background:#edf0f5;margin:30px 0 24px"></div>
 <h2 style="margin:0 0 8px;font-size:21px;line-height:1.4;letter-spacing:-0.3px">Models used by the team</h2>
 <p style="margin:0 0 12px;color:#637087;font-size:13px;line-height:1.6">Recorded by Gesta · Includes captured direct usage{{if .ModelUsage.Window}}<br>{{.ModelUsage.Window}} · {{.Zone}}{{end}}</p>
@@ -93,7 +114,7 @@
 
 <div style="font-size:13px;line-height:1.65;color:#6b7689;margin:22px 2px">
 <p style="margin:0 0 9px">Calls through enabled SubPool accounts only. Direct usage is excluded from request counts. Remaining capacity includes direct usage.</p>
-<p style="margin:0 0 9px">Employee percentages are within each account; shared keys identify the key owner.</p>
+{{if not .ModelUsage.Leaderboard}}<p style="margin:0 0 9px">Employee percentages are within each account; shared keys identify the key owner.</p>{{end}}
 {{if .ModelUsage.Enabled}}<p style="margin:0 0 9px">Employee models: Gesta-recorded turns, including captured direct usage. Turns and API requests are separate metrics.</p>{{end}}
 {{if .Unattributed}}<p style="margin:0 0 9px">Calls without retained account attribution: {{formatNumber .Unattributed}} ({{.UnattributedShare}}). These are included in the total and percentage denominator.</p>{{end}}
 </div>
