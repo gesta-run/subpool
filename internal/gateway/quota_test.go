@@ -328,6 +328,114 @@ func TestHandleQuotaReturns503OnStoreErrors(t *testing.T) {
 	}
 }
 
+func TestHandleQuotaHTTPQuotaFormatForT3Code(t *testing.T) {
+	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	checked := now.Add(-2 * time.Minute)
+	reset1 := now.Add(2 * time.Hour).Unix()
+	reset2 := now.Add(1 * time.Hour).Unix()
+	weeklyReset := now.Add(48 * time.Hour).Unix()
+
+	acc1 := domain.ProviderAccount{
+		ID:             "acct-secret-1",
+		Provider:       domain.ProviderCodex,
+		CredentialType: domain.CredentialSubscription,
+		DisplayName:    "Secret Account 1",
+		Email:          "secret1@corp.example",
+		Status:         domain.AccountActive,
+		HealthStatus:   domain.HealthHealthy,
+		QuotaCheckedAt: &checked,
+		QuotaSnapshot: json.RawMessage(`{
+			"plan_type": "pro",
+			"usage_allowed": true,
+			"five_hour": {"used_percent": 20, "remaining_percent": 80, "window_seconds": 18000, "reset_at": ` + jsonInt(reset1) + `},
+			"weekly": {"used_percent": 30, "remaining_percent": 70, "window_seconds": 604800, "reset_at": ` + jsonInt(weeklyReset) + `}
+		}`),
+	}
+	acc2 := domain.ProviderAccount{
+		ID:             "acct-secret-2",
+		Provider:       domain.ProviderCodex,
+		CredentialType: domain.CredentialSubscription,
+		DisplayName:    "Secret Account 2",
+		Email:          "secret2@corp.example",
+		Status:         domain.AccountActive,
+		HealthStatus:   domain.HealthHealthy,
+		QuotaCheckedAt: &checked,
+		QuotaSnapshot: json.RawMessage(`{
+			"plan_type": "pro",
+			"usage_allowed": true,
+			"five_hour": {"used_percent": 60, "remaining_percent": 40, "window_seconds": 18000, "reset_at": ` + jsonInt(reset2) + `},
+			"weekly": {"used_percent": 50, "remaining_percent": 50, "window_seconds": 604800, "reset_at": ` + jsonInt(weeklyReset) + `}
+		}`),
+	}
+
+	st := &fakeStore{
+		route: domain.KeyRoute{
+			Key:               domain.APIKey{ID: "key-1", KeyHint: "sk-...1234", Scopes: []string{"responses"}},
+			Pool:              domain.Pool{ID: "pool-codex", Name: "Codex Team", Provider: domain.ProviderCodex},
+			Account:           acc1,
+			MembershipEnabled: true,
+		},
+		quotaAccounts: []domain.ProviderAccount{acc1, acc2},
+	}
+
+	_, mux := newQuotaTestServer(t, st, now)
+
+	t.Run("http-quota v1 format", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/v1/subpool/quota?format=http-quota", nil)
+		req.Header.Set("Authorization", "Bearer sk-employee")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+			t.Fatalf("Cache-Control = %q, want no-store", got)
+		}
+		body := rec.Body.String()
+		for _, forbidden := range []string{"acct-secret-1", "acct-secret-2", "Secret Account", "secret1@corp.example", "secret2@corp.example"} {
+			if strings.Contains(body, forbidden) {
+				t.Fatalf("http-quota response leaked upstream identifier %q: %s", forbidden, body)
+			}
+		}
+
+		var resp httpQuotaResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if resp.Version != 1 {
+			t.Fatalf("version = %d, want 1", resp.Version)
+		}
+		if len(resp.Accounts) != 2 {
+			t.Fatalf("accounts len = %d, want 2: %#v", len(resp.Accounts), resp.Accounts)
+		}
+		poolAcc := resp.Accounts[0]
+		if poolAcc.ID != "pool-codex" || poolAcc.Label != "Codex Team (2/2 available)" || len(poolAcc.Windows) != 2 {
+			t.Fatalf("pool account = %#v", poolAcc)
+		}
+		if poolAcc.Windows[0].Kind != "session" || poolAcc.Windows[0].UsedPercent != 40 || poolAcc.Windows[0].ResetsAt != time.Unix(reset2, 0).UTC().Format(time.RFC3339) {
+			t.Fatalf("pool 5h window = %#v", poolAcc.Windows[0])
+		}
+		if poolAcc.Windows[1].Kind != "weekly" || poolAcc.Windows[1].UsedPercent != 40 || poolAcc.Windows[1].ResetsAt != time.Unix(weeklyReset, 0).UTC().Format(time.RFC3339) {
+			t.Fatalf("pool weekly window = %#v", poolAcc.Windows[1])
+		}
+		assignedAcc := resp.Accounts[1]
+		if assignedAcc.ID != "pool-codex:assigned" || assignedAcc.Label != "Codex Team · Assigned account (pro)" || len(assignedAcc.Windows) != 2 || assignedAcc.Windows[0].UsedPercent != 20 {
+			t.Fatalf("assigned account = %#v", assignedAcc)
+		}
+	})
+
+	t.Run("invalid format returns 400", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/v1/subpool/quota?format=unknown", nil)
+		req.Header.Set("Authorization", "Bearer sk-employee")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want 400", rec.Code)
+		}
+	})
+}
+
 func jsonInt(v int64) string {
 	b, _ := json.Marshal(v)
 	return string(b)
