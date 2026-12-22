@@ -23,6 +23,7 @@ type Store interface {
 	CreateProviderAccount(context.Context, domain.ProviderAccount) error
 	ListProviderAccounts(context.Context) ([]domain.ProviderAccount, error)
 	ListPoolProviderAccounts(context.Context, string) ([]domain.ProviderAccount, error)
+	ListPoolQuotaAccounts(context.Context, string) ([]domain.ProviderAccount, error)
 	GetProviderAccount(context.Context, string) (domain.ProviderAccount, error)
 	UpdateProviderAccount(context.Context, string, domain.ProviderAccountUpdate) error
 	UpdateProviderDetails(context.Context, string, string, []byte, time.Time) error

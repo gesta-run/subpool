@@ -200,7 +200,9 @@ versions, replay requirements, and unsupported input types.
 
 ## API and networking
 
-Available API endpoints include `GET/POST /v1/responses`, `POST /v1/responses/compact`, `POST /v1/chat/completions`, `POST /v1/images/generations`, `POST /v1/images/edits`, `GET /v1/models`, `GET /healthz`, `GET /readyz`, and `GET /metrics`.
+Available API endpoints include `GET/POST /v1/responses`, `POST /v1/responses/compact`, `POST /v1/chat/completions`, `POST /v1/images/generations`, `POST /v1/images/edits`, `GET /v1/models`, `GET /v1/subpool/quota`, `GET /healthz`, `GET /readyz`, and `GET /metrics`.
+
+`GET /v1/subpool/quota` accepts a standard employee Bearer API key (excluding promotional-only keys) and returns a read-only, anonymized summary of the caller's pool quota (aggregated 5-hour/weekly/monthly windows, credits, and availability counts), the anonymized quota state of the key's currently assigned account, and the caller's own API key token totals (today UTC and all-time). Upstream account IDs, emails, display names, and credentials are never exposed.
 
 `subpool_codex_routing_requests_total` observes Codex routing boundaries with fixed `transport` (`http`, `websocket`) and `binding` labels:
 

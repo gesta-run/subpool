@@ -22,6 +22,12 @@ type fakeStore struct {
 	reassigned              domain.ProviderAccount
 	reassignedAccounts      []domain.ProviderAccount
 	poolAccounts            []domain.ProviderAccount
+	quotaAccounts           []domain.ProviderAccount
+	quotaAccountsErr        error
+	usageTotalsTotal        domain.UsageTotals
+	usageTotalsToday        domain.UsageTotals
+	usageTotalsErr          error
+	resolveErr              error
 	reassignExcludes        [][]string
 	usageInput, usageOutput int64
 	sessionSaved            bool

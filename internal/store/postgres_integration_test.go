@@ -853,3 +853,88 @@ func TestPostgresPoolChatCreditsToggleIsVisibleToExistingKey(t *testing.T) {
 		}
 	}
 }
+
+func TestPostgresListPoolQuotaAccountsIncludesCoolingDownAndExcludesDisabled(t *testing.T) {
+	databaseURL := os.Getenv("SUBPOOL_TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("SUBPOOL_TEST_DATABASE_URL is not set")
+	}
+	ctx := context.Background()
+	database, err := Open(ctx, databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	checkedAt := time.Now().UTC().Truncate(time.Microsecond)
+	cooldownUntil := checkedAt.Add(15 * time.Minute)
+	activeID := "00000000-0000-4000-8000-000000009301"
+	coolingID := "00000000-0000-4000-8000-000000009302"
+	disabledID := "00000000-0000-4000-8000-000000009303"
+	membershipDisabledID := "00000000-0000-4000-8000-000000009304"
+	poolID := "00000000-0000-4000-8000-000000009305"
+
+	for _, acc := range []domain.ProviderAccount{
+		{
+			ID: activeID, Provider: domain.ProviderCodex, CredentialType: domain.CredentialSubscription,
+			DisplayName: "Secret Active", Email: "active@example.test", SubjectHMAC: bytes.Repeat([]byte{201}, 32),
+			CredentialCiphertext: []byte("secret-1"), Status: domain.AccountActive, HealthStatus: domain.HealthHealthy,
+			QuotaSnapshot: json.RawMessage(`{"plan_type":"pro","usage_allowed":true}`), QuotaCheckedAt: &checkedAt,
+		},
+		{
+			ID: coolingID, Provider: domain.ProviderCodex, CredentialType: domain.CredentialSubscription,
+			DisplayName: "Secret Cooling", Email: "cooling@example.test", SubjectHMAC: bytes.Repeat([]byte{202}, 32),
+			CredentialCiphertext: []byte("secret-2"), Status: domain.AccountCoolingDown, HealthStatus: domain.HealthHealthy,
+			QuotaSnapshot: json.RawMessage(`{"plan_type":"plus","usage_allowed":false}`), QuotaCheckedAt: &checkedAt,
+			LastQuotaErrorCode: "quota_probe_rate_limited",
+		},
+		{
+			ID: disabledID, Provider: domain.ProviderCodex, CredentialType: domain.CredentialSubscription,
+			DisplayName: "Disabled", SubjectHMAC: bytes.Repeat([]byte{203}, 32),
+			CredentialCiphertext: []byte("secret-3"), Status: domain.AccountDisabled,
+		},
+		{
+			ID: membershipDisabledID, Provider: domain.ProviderCodex, CredentialType: domain.CredentialSubscription,
+			DisplayName: "Membership Disabled", SubjectHMAC: bytes.Repeat([]byte{204}, 32),
+			CredentialCiphertext: []byte("secret-4"), Status: domain.AccountActive,
+		},
+	} {
+		if err := database.CreateProviderAccount(ctx, acc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := database.UpdateProviderStatus(ctx, coolingID, domain.AccountCoolingDown, &cooldownUntil); err != nil {
+		t.Fatal(err)
+	}
+	pool := domain.Pool{
+		ID: poolID, Name: "Quota Accounts Test Pool", Provider: domain.ProviderCodex,
+		Accounts: []domain.PoolAccount{
+			{ProviderAccountID: activeID, Weight: 1, Priority: 0, Enabled: true},
+			{ProviderAccountID: coolingID, Weight: 1, Priority: 1, Enabled: true},
+			{ProviderAccountID: disabledID, Weight: 1, Priority: 2, Enabled: true},
+			{ProviderAccountID: membershipDisabledID, Weight: 1, Priority: 3, Enabled: false},
+		},
+	}
+	if err := database.CreatePool(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := database.ListPoolQuotaAccounts(ctx, poolID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].ID != activeID || got[1].ID != coolingID {
+		t.Fatalf("ListPoolQuotaAccounts = %#v", got)
+	}
+	for _, account := range got {
+		if account.Email != "" || account.DisplayName != "" || len(account.CredentialCiphertext) != 0 {
+			t.Fatalf("ListPoolQuotaAccounts leaked sensitive account metadata: %#v", account)
+		}
+		if account.QuotaCheckedAt == nil || len(account.QuotaSnapshot) == 0 {
+			t.Fatalf("missing quota metadata on %#v", account)
+		}
+	}
+	if got[1].LastQuotaErrorCode != "quota_probe_rate_limited" || got[1].CooldownUntil == nil {
+		t.Fatalf("cooling account metadata = %#v", got[1])
+	}
+}
