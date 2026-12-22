@@ -447,6 +447,7 @@ td small { color: var(--ink-muted); }
 .settings-panel input[type="number"]:focus-visible:not([aria-invalid="true"]) {
   border-color: var(--acid-deep);
 }
+.settings-panel + .settings-panel { margin-top: 20px; }
 .settings-section { display: grid; gap: 16px; min-width: 0; margin: 0; padding: 0; border: 0; }
 .settings-section legend { margin-bottom: 12px; padding: 0; color: var(--ink); font-size: 20px; font-weight: 700; }
 .settings-section > p { margin: 0; color: var(--ink-muted); font-size: 16px; line-height: 1.5; }

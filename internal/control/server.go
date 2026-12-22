@@ -129,6 +129,8 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/api-keys", s.admin(s.listAPIKeys))
 	mux.HandleFunc("POST /api/v1/api-keys", s.admin(s.createAPIKey))
 	mux.HandleFunc("POST /api/v1/api-keys/{id}/revoke", s.admin(s.revokeAPIKey))
+	mux.HandleFunc("PUT /api/v1/api-keys/{id}/default-model", s.admin(s.setAPIKeyDefaultModel))
+	mux.HandleFunc("PUT /api/v1/settings/default-model", s.admin(s.setDefaultModel))
 	mux.HandleFunc("GET /api/v1/usage", s.admin(s.listUsage))
 	mux.HandleFunc("GET /api/v1/usage/employees/{id}/details", s.admin(s.listUsageDetails))
 }

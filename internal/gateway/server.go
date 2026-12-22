@@ -221,7 +221,10 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 	releaseBody := reservation.release
 	defer releaseBody()
 	r = r.WithContext(context.WithValue(r.Context(), compactBodyReservationKey{}, reservation))
-	request := adapter.Request{Kind: "responses", Model: meta.Model, Body: body}
+	route, request, ok := resolveDefaultModel(w, route, adapter.Request{Kind: "responses", Model: meta.Model, Body: body})
+	if !ok {
+		return
+	}
 	if slices.Contains(route.Key.Scopes, domain.ScopeOpenAIPromotionalResponses) && !validPromotionalResponses(body, meta) {
 		writeOpenAIError(w, http.StatusBadRequest, "Promotional Responses requires store=false and local function tools, without hosted state or tools", "subpool_promotional_stateless_required")
 		return
@@ -266,7 +269,11 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer releaseBody()
-	response, ok := s.callWithPromotionalCredits(w, r, route, adapter.Request{Kind: "chat_completions", Model: meta.Model, Body: body})
+	route, request, ok := resolveDefaultModel(w, route, adapter.Request{Kind: "chat_completions", Model: meta.Model, Body: body})
+	if !ok {
+		return
+	}
+	response, ok := s.callWithPromotionalCredits(w, r, route, request)
 	releaseBody()
 	if !ok {
 		return
@@ -279,7 +286,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		s.proxyUpstreamError(w, response.Response)
 		return
 	}
-	model := meta.Model
+	model := request.Model
 	if w.Header().Get(chatRouteHeader) == "openai-promotional" {
 		model = route.Pool.ChatCredits.Models[model]
 	}

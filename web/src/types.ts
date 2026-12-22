@@ -100,7 +100,13 @@ export interface CodexResetConsumeResponse {
 	quota_snapshot?: ProviderAccount['quota_snapshot']
 }
 
+export interface DefaultModel {
+  model: string
+  reasoning_effort: string
+}
+
 export interface GlobalSettings {
+  default_model?: DefaultModel
   max_api_keys_per_account: number
   max_request_body_bytes: number
   max_inflight_request_body_bytes: number
@@ -129,6 +135,7 @@ export interface Pool {
 }
 
 export interface APIKeyRecord {
+  default_model?: DefaultModel
   id: string
   pool_id: string
   provider_account_id?: string

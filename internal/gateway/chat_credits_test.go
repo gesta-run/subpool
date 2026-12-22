@@ -34,6 +34,8 @@ type creditChatProvider struct {
 	accounts       []string
 	exhausted      map[string]bool
 	allowResponses bool
+	fallbackModel  string
+	effort         string
 }
 
 func (p *creditChatProvider) Responses(_ context.Context, body []byte, _ http.Header, creds openaicompat.Credentials) (*http.Response, error) {
@@ -57,7 +59,10 @@ func (p *creditChatProvider) ChatCompletions(_ context.Context, body []byte, _ h
 		p.t.Fatal(err)
 	}
 	status := http.StatusOK
-	payload := `{"id":"example","model":"qwen-example","usage":{"prompt_tokens":2,"completion_tokens":1}}`
+	if p.effort != "" && request["reasoning_effort"] != p.effort {
+		p.t.Fatalf("reasoning effort changed: %v", request)
+	}
+	payload := `{"id":"example","model":"` + p.fallbackModel + `","usage":{"prompt_tokens":2,"completion_tokens":1}}`
 	if creds.APIKey != "bailian" {
 		if request["model"] != "gpt-example" || request["max_completion_tokens"] != float64(15) ||
 			request["response_format"] == nil || request["temperature"] != nil || request["enable_thinking"] != nil || request["max_tokens"] != nil {
@@ -68,7 +73,7 @@ func (p *creditChatProvider) ChatCompletions(_ context.Context, body []byte, _ h
 			status = http.StatusTooManyRequests
 			payload = `{"error":{"code":"insufficient_quota"}}`
 		}
-	} else if request["model"] != "qwen-example" || request["enable_thinking"] != false || request["max_tokens"] != float64(15) {
+	} else if request["model"] != p.fallbackModel || request["enable_thinking"] != false || request["max_tokens"] != float64(15) {
 		p.t.Fatalf("fallback request=%v", request)
 	}
 	return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(payload))}, nil
@@ -80,6 +85,7 @@ func TestChatCreditRouting(t *testing.T) {
 		promoOnly     bool
 		responsesOnly bool
 		unmapped      bool
+		defaultModel  bool
 		enabled       bool
 		expired       bool
 		stale         bool
@@ -89,6 +95,8 @@ func TestChatCreditRouting(t *testing.T) {
 		{name: "prefers earliest expiry", enabled: true, want: []string{"earlier"}},
 		{name: "uses next grant after rejection", enabled: true, exhausted: map[string]bool{"earlier": true}, want: []string{"earlier", "later"}},
 		{name: "falls back after both rejections", enabled: true, exhausted: map[string]bool{"earlier": true, "later": true}, want: []string{"earlier", "later", "bailian"}},
+		{name: "default model needs no mapping", defaultModel: true, unmapped: true, enabled: true, want: []string{"earlier"}},
+		{name: "default model falls back after both rejections", defaultModel: true, unmapped: true, enabled: true, exhausted: map[string]bool{"earlier": true, "later": true}, want: []string{"earlier", "later", "bailian"}},
 		{name: "skips expired credits", enabled: true, expired: true, want: []string{"bailian"}},
 		{name: "keeps unexpired credits during billing outage", enabled: true, stale: true, want: []string{"earlier"}},
 		{name: "switch off", want: []string{"bailian"}},
@@ -140,6 +148,7 @@ func TestChatCreditRouting(t *testing.T) {
 			if test.unmapped {
 				fixture.route.Pool.ChatCredits.Models = nil
 			}
+			fixture.route.DefaultModel = domain.DefaultModel{Model: "gpt-example", ReasoningEffort: "high"}
 			fixture.route.Pool.Provider = domain.ProviderOpenAICompatible
 			fixture.route.Account = makeAccount("bailian", "https://example.test/v1", expiry)
 			provider := &creditChatProvider{t: t, exhausted: test.exhausted, allowResponses: test.responsesOnly}
@@ -150,6 +159,13 @@ func TestChatCreditRouting(t *testing.T) {
 				path = "/v1/responses"
 				body = `{"model":"qwen-example","store":false,"input":[{"type":"function_call_output","call_id":"call_example","output":"{}"}],"tools":[{"type":"function","name":"lookup"}]}`
 			}
+			fallbackModel := "qwen-example"
+			if test.defaultModel {
+				body = strings.Replace(body, "qwen-example", domain.DefaultModelAlias, 1)
+				fallbackModel = "gpt-example"
+				provider.effort = "high"
+			}
+			provider.fallbackModel = fallbackModel
 			response := serveGateway(t, server, key, path, body)
 			status := http.StatusOK
 			if test.promoOnly && (len(test.want) == 0 || len(test.exhausted) == len(test.want)) {
@@ -163,7 +179,7 @@ func TestChatCreditRouting(t *testing.T) {
 					t.Fatalf("incorrect grant-only failure %s", response.Body.String())
 				}
 			} else if test.want[len(test.want)-1] == "bailian" {
-				if response.Header().Get(chatRouteHeader) != "" || !strings.Contains(response.Body.String(), `"model":"qwen-example"`) {
+				if response.Header().Get(chatRouteHeader) != "" || !strings.Contains(response.Body.String(), `"model":"`+fallbackModel+`"`) {
 					t.Fatalf("incorrect fallback response %s", response.Body.String())
 				}
 			} else if response.Header().Get(chatRouteHeader) != "openai-promotional" || !strings.Contains(response.Body.String(), `"model":"gpt-example"`) {

@@ -15,9 +15,13 @@ func (s *Server) configureChatCredits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	route.AccountIDs = normalizeIDs(route.AccountIDs)
-	if len(route.AccountIDs) == 0 || len(route.AccountIDs) > 4 || len(route.Models) == 0 || len(route.Models) > 32 {
-		writeError(w, http.StatusBadRequest, "provide 1–4 promotional accounts and 1–32 model mappings")
+	if len(route.AccountIDs) == 0 || len(route.AccountIDs) > 4 || len(route.Models) > 32 {
+		writeError(w, http.StatusBadRequest, "provide 1–4 promotional accounts and at most 32 model mappings")
 		return
+	}
+	// Requests for the default model need no mapping, so an empty map is valid.
+	if route.Models == nil {
+		route.Models = map[string]string{}
 	}
 	for alias, model := range route.Models {
 		if !chatRouteModel.MatchString(alias) || !chatRouteModel.MatchString(model) {

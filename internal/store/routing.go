@@ -197,6 +197,7 @@ func (p *Postgres) ListAPIKeys(ctx context.Context) ([]domain.APIKey, error) {
 			EmployeeID: row.EmployeeID, EmployeeName: row.EmployeeName, KeyHint: row.KeyHint, Scopes: row.Scopes,
 			RateLimit: int(row.RateLimit), ExpiresAt: optionalTime(row.ExpiresAt),
 			RevokedAt: optionalTime(row.RevokedAt), LastUsedAt: optionalTime(row.LastUsedAt), CreatedAt: row.CreatedAt.Time,
+			DefaultModel: domain.DefaultModel{Model: row.DefaultModel, ReasoningEffort: row.DefaultReasoningEffort},
 		})
 	}
 	return keys, nil
@@ -224,6 +225,7 @@ func (p *Postgres) ResolveAPIKey(ctx context.Context, digest []byte) (domain.Key
 			row.QuotaSnapshot, row.QuotaCheckedAt, row.LastQuotaErrorCode, row.CooldownUntil,
 			row.LastSuccessAt, row.LastFailureAt, row.AccountCreatedAt, row.AccountUpdatedAt),
 		MembershipEnabled: row.MembershipEnabled,
+		DefaultModel:      domain.DefaultModel{Model: row.DefaultModel, ReasoningEffort: row.DefaultReasoningEffort},
 	}, nil
 }
 
