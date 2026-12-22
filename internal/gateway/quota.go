@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gesta-run/subpool/internal/domain"
@@ -121,9 +122,33 @@ type assignedAccountQuota struct {
 	OpenAIAPICredits *poolOpenAIAPICredits `json:"openai_api_credits,omitempty"`
 }
 
+type httpQuotaResponse struct {
+	Version  int                `json:"version"`
+	Accounts []httpQuotaAccount `json:"accounts"`
+}
+
+type httpQuotaAccount struct {
+	ID      string            `json:"id"`
+	Label   string            `json:"label"`
+	Windows []httpQuotaWindow `json:"windows"`
+}
+
+type httpQuotaWindow struct {
+	ID          string  `json:"id"`
+	Kind        string  `json:"kind"`
+	Label       string  `json:"label"`
+	UsedPercent float64 `json:"usedPercent"`
+	ResetsAt    string  `json:"resetsAt,omitempty"`
+}
+
 func (s *Server) handleQuota(w http.ResponseWriter, r *http.Request) {
 	route, ok := s.authorize(w, r, quotaReadScope)
 	if !ok {
+		return
+	}
+	format := strings.TrimSpace(r.URL.Query().Get("format"))
+	if format != "" && format != "subpool" && format != "http-quota" {
+		writeOpenAIError(w, http.StatusBadRequest, "format must be subpool or http-quota", "invalid_request_error")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
@@ -136,6 +161,14 @@ func (s *Server) handleQuota(w http.ResponseWriter, r *http.Request) {
 		writeOpenAIError(w, http.StatusServiceUnavailable, "quota state is unavailable", "server_error")
 		return
 	}
+
+	poolSummary, quotaSummary, assigned := summarizePoolQuota(route, accounts, now)
+	if format == "http-quota" {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, buildHTTPQuotaResponse(poolSummary, quotaSummary, assigned))
+		return
+	}
+
 	totalUsage, err := s.store.GetUsageTotals(ctx, domain.UsageSummaryFilter{APIKeyID: route.Key.ID})
 	if err != nil {
 		slog.Error("failed to read API key total usage", "api_key_id", route.Key.ID, "error", err)
@@ -150,7 +183,6 @@ func (s *Server) handleQuota(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	poolSummary, quotaSummary, assigned := summarizePoolQuota(route, accounts, now)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, quotaResponse{
 		Object:    "subpool.quota",
@@ -169,6 +201,87 @@ func (s *Server) handleQuota(w http.ResponseWriter, r *http.Request) {
 		Quota:           quotaSummary,
 		AssignedAccount: assigned,
 	})
+}
+
+func buildHTTPQuotaResponse(pool quotaPoolSummary, summary poolQuotaSummary, assigned *assignedAccountQuota) httpQuotaResponse {
+	poolID := strings.TrimSpace(pool.ID)
+	if poolID == "" {
+		poolID = "subpool"
+	}
+	poolName := strings.TrimSpace(pool.Name)
+	if poolName == "" {
+		poolName = "Subpool"
+	}
+	poolLabel := poolName
+	if pool.AccountsTotal > 0 {
+		poolLabel = poolName + " (" + strconv.Itoa(pool.AccountsAvailable) + "/" + strconv.Itoa(pool.AccountsTotal) + " available)"
+	}
+
+	accounts := make([]httpQuotaAccount, 0, 2)
+	poolWindows := make([]httpQuotaWindow, 0, 4)
+	if summary.FiveHour != nil {
+		poolWindows = append(poolWindows, toHTTPQuotaWindow("five_hour", "session", "5-hour", summary.FiveHour.UsedPercent, summary.FiveHour.ResetAt))
+	}
+	if summary.Weekly != nil {
+		poolWindows = append(poolWindows, toHTTPQuotaWindow("weekly", "weekly", "Weekly", summary.Weekly.UsedPercent, summary.Weekly.ResetAt))
+	}
+	if summary.Monthly != nil {
+		poolWindows = append(poolWindows, toHTTPQuotaWindow("monthly", "monthly", "Monthly", summary.Monthly.UsedPercent, summary.Monthly.ResetAt))
+	}
+	if summary.CopilotCredits != nil && !summary.CopilotCredits.Unlimited && summary.CopilotCredits.Entitlement > 0 {
+		poolWindows = append(poolWindows, toHTTPQuotaWindow("copilot_credits", "other", "Copilot credits", 100-summary.CopilotCredits.RemainingPercent, summary.CopilotCredits.ResetAt))
+	}
+	if summary.OpenAIAPICredits != nil && summary.OpenAIAPICredits.GrantedUSD > 0 {
+		usedPct := (summary.OpenAIAPICredits.UsedUSD / summary.OpenAIAPICredits.GrantedUSD) * 100
+		poolWindows = append(poolWindows, toHTTPQuotaWindow("openai_api_credits", "other", "API credits", usedPct, summary.OpenAIAPICredits.ExpiresAt))
+	}
+	accounts = append(accounts, httpQuotaAccount{
+		ID:      poolID,
+		Label:   poolLabel,
+		Windows: poolWindows,
+	})
+
+	if pool.AccountsTotal > 1 && assigned != nil {
+		assignedWindows := make([]httpQuotaWindow, 0, 3)
+		if assigned.FiveHour != nil {
+			assignedWindows = append(assignedWindows, toHTTPQuotaWindow("five_hour", "session", "5-hour", assigned.FiveHour.UsedPercent, assigned.FiveHour.ResetAt))
+		}
+		if assigned.Weekly != nil {
+			assignedWindows = append(assignedWindows, toHTTPQuotaWindow("weekly", "weekly", "Weekly", assigned.Weekly.UsedPercent, assigned.Weekly.ResetAt))
+		}
+		if assigned.Monthly != nil {
+			assignedWindows = append(assignedWindows, toHTTPQuotaWindow("monthly", "monthly", "Monthly", assigned.Monthly.UsedPercent, assigned.Monthly.ResetAt))
+		}
+		if len(assignedWindows) > 0 {
+			assignedLabel := poolName + " · Assigned account"
+			if assigned.PlanType != "" {
+				assignedLabel += " (" + assigned.PlanType + ")"
+			}
+			accounts = append(accounts, httpQuotaAccount{
+				ID:      poolID + ":assigned",
+				Label:   assignedLabel,
+				Windows: assignedWindows,
+			})
+		}
+	}
+
+	return httpQuotaResponse{
+		Version:  1,
+		Accounts: accounts,
+	}
+}
+
+func toHTTPQuotaWindow(id, kind, label string, usedPercent float64, resetAt int64) httpQuotaWindow {
+	win := httpQuotaWindow{
+		ID:          id,
+		Kind:        kind,
+		Label:       label,
+		UsedPercent: round2(clampPercent(usedPercent)),
+	}
+	if resetAt > 0 {
+		win.ResetsAt = time.Unix(resetAt, 0).UTC().Format(time.RFC3339)
+	}
+	return win
 }
 
 type parsedAccountQuota struct {
