@@ -164,6 +164,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/images/generations", s.handleImageGenerations)
 	mux.HandleFunc("POST /v1/images/edits", s.handleImageEdits)
 	mux.HandleFunc("GET /v1/models", s.handleModels)
+	mux.HandleFunc("GET /v1/subpool/quota", s.handleQuota)
 }
 
 func (s *Server) handleCompact(w http.ResponseWriter, r *http.Request) {
@@ -207,7 +208,10 @@ type requestMeta struct {
 	} `json:"stream_options"`
 }
 
-const responsesCreateScope = "responses_create"
+const (
+	responsesCreateScope = "responses_create"
+	quotaReadScope       = "quota"
+)
 
 func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 	route, ok := s.authorize(w, r, responsesCreateScope)
@@ -380,7 +384,7 @@ func scopeAllowed(scopes []string, required string) bool {
 	if slices.Contains(scopes, domain.ScopeOpenAIPromotionalChat) {
 		return required == "chat_completions"
 	}
-	if len(scopes) == 0 {
+	if required == quotaReadScope || len(scopes) == 0 {
 		return true
 	}
 	for _, scope := range scopes {

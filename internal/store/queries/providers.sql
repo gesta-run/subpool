@@ -45,6 +45,19 @@ WHERE pa.pool_id = sqlc.arg(pool_id)
   AND COALESCE(NULLIF(a.health_status, ''), 'unknown') != 'unhealthy'
 ORDER BY pa.priority, a.id;
 
+-- name: ListPoolQuotaAccounts :many
+SELECT
+    a.id, a.provider, a.credential_type, a.status, a.health_status,
+    a.quota_snapshot, a.quota_checked_at,
+    COALESCE(a.last_quota_error_code, '') AS last_quota_error_code,
+    GREATEST(a.cooldown_until, a.overload_cooldown_until)::timestamptz AS cooldown_until
+FROM provider_accounts a
+JOIN pool_accounts pa ON pa.provider_account_id = a.id
+WHERE pa.pool_id = sqlc.arg(pool_id)
+  AND pa.enabled
+  AND a.status != 'disabled'
+ORDER BY pa.priority, a.id;
+
 -- name: GetProviderAccount :one
 SELECT
     id, provider, credential_type, display_name, COALESCE(email, '') AS email,

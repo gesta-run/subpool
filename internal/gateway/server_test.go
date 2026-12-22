@@ -29,6 +29,9 @@ type providerAvailabilityUpdate struct {
 }
 
 func (f *fakeStore) ResolveAPIKey(context.Context, []byte) (domain.KeyRoute, error) {
+	if f.resolveErr != nil {
+		return domain.KeyRoute{}, f.resolveErr
+	}
 	return f.route, nil
 }
 func (f *fakeStore) ResolvePinnedAPIKey(_ context.Context, _ []byte, poolID, accountID string) (domain.KeyRoute, error) {
@@ -39,6 +42,24 @@ func (f *fakeStore) ResolvePinnedAPIKey(_ context.Context, _ []byte, poolID, acc
 }
 func (f *fakeStore) ListPoolProviderAccounts(context.Context, string) ([]domain.ProviderAccount, error) {
 	return f.poolAccounts, nil
+}
+func (f *fakeStore) ListPoolQuotaAccounts(context.Context, string) ([]domain.ProviderAccount, error) {
+	if f.quotaAccountsErr != nil {
+		return nil, f.quotaAccountsErr
+	}
+	if f.quotaAccounts != nil {
+		return f.quotaAccounts, nil
+	}
+	return f.poolAccounts, nil
+}
+func (f *fakeStore) GetUsageTotals(_ context.Context, filter domain.UsageSummaryFilter) (domain.UsageTotals, error) {
+	if f.usageTotalsErr != nil {
+		return domain.UsageTotals{}, f.usageTotalsErr
+	}
+	if filter.From != nil {
+		return f.usageTotalsToday, nil
+	}
+	return f.usageTotalsTotal, nil
 }
 func (f *fakeStore) ResolveSessionAccount(context.Context, string, []byte) (domain.ProviderAccount, error) {
 	return f.sessionAccount, f.sessionErr

@@ -152,6 +152,23 @@ func (p *Postgres) ListPoolProviderAccounts(ctx context.Context, poolID string) 
 	return accounts, nil
 }
 
+func (p *Postgres) ListPoolQuotaAccounts(ctx context.Context, poolID string) ([]domain.ProviderAccount, error) {
+	rows, err := p.queries.ListPoolQuotaAccounts(ctx, poolID)
+	if err != nil {
+		return nil, wrapDB("list pool quota accounts", err)
+	}
+	var accounts []domain.ProviderAccount
+	for _, row := range rows {
+		accounts = append(accounts, domain.ProviderAccount{
+			ID: row.ID, Provider: row.Provider, CredentialType: row.CredentialType,
+			Status: row.Status, HealthStatus: row.HealthStatus,
+			QuotaSnapshot: row.QuotaSnapshot, QuotaCheckedAt: optionalTime(row.QuotaCheckedAt),
+			LastQuotaErrorCode: row.LastQuotaErrorCode, CooldownUntil: optionalTime(row.CooldownUntil),
+		})
+	}
+	return accounts, nil
+}
+
 func (p *Postgres) GetProviderAccount(ctx context.Context, id string) (domain.ProviderAccount, error) {
 	row, err := p.queries.GetProviderAccount(ctx, id)
 	if err != nil {

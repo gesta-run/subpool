@@ -437,6 +437,62 @@ func (q *Queries) ListPoolProviderAccounts(ctx context.Context, poolID string) (
 	return items, nil
 }
 
+const listPoolQuotaAccounts = `-- name: ListPoolQuotaAccounts :many
+SELECT
+    a.id, a.provider, a.credential_type, a.status, a.health_status,
+    a.quota_snapshot, a.quota_checked_at,
+    COALESCE(a.last_quota_error_code, '') AS last_quota_error_code,
+    GREATEST(a.cooldown_until, a.overload_cooldown_until)::timestamptz AS cooldown_until
+FROM provider_accounts a
+JOIN pool_accounts pa ON pa.provider_account_id = a.id
+WHERE pa.pool_id = $1
+  AND pa.enabled
+  AND a.status != 'disabled'
+ORDER BY pa.priority, a.id
+`
+
+type ListPoolQuotaAccountsRow struct {
+	ID                 string
+	Provider           string
+	CredentialType     string
+	Status             string
+	HealthStatus       string
+	QuotaSnapshot      []byte
+	QuotaCheckedAt     pgtype.Timestamptz
+	LastQuotaErrorCode string
+	CooldownUntil      pgtype.Timestamptz
+}
+
+func (q *Queries) ListPoolQuotaAccounts(ctx context.Context, poolID string) ([]ListPoolQuotaAccountsRow, error) {
+	rows, err := q.db.Query(ctx, listPoolQuotaAccounts, poolID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPoolQuotaAccountsRow
+	for rows.Next() {
+		var i ListPoolQuotaAccountsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Provider,
+			&i.CredentialType,
+			&i.Status,
+			&i.HealthStatus,
+			&i.QuotaSnapshot,
+			&i.QuotaCheckedAt,
+			&i.LastQuotaErrorCode,
+			&i.CooldownUntil,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProviderAccounts = `-- name: ListProviderAccounts :many
 SELECT
     a.id, a.provider, a.credential_type, a.display_name, COALESCE(a.email, '') AS email,
