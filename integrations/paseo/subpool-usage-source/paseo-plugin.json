@@ -1,0 +1,9 @@
+{
+  "id": "subpool-usage-source",
+  "name": "Subpool Usage",
+  "description": "Display Subpool team pool quotas and API key token usage directly in Paseo.",
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.22.3"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "name": "subpool-usage-source",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "files": [
+    "paseo-plugin.json",
+    "OVERVIEW.md",
+    "OVERVIEW.*.md",
+    "icon.svg",
+    "index.server.ts",
+    "server/"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test server/usage.test.ts"
+  },
+  "devDependencies": {
+    "@getpaseo/plugin": "0.22.3",
+    "@types/node": "^20.9.0",
+    "typescript": "^5.9.3",
+    "zod": "^4.4.3"
+  }
+}
