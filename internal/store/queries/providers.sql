@@ -125,7 +125,8 @@ UPDATE provider_accounts SET
 WHERE id = sqlc.arg(id);
 
 -- name: GetSettings :one
-SELECT max_api_keys_per_account, max_request_body_bytes, max_inflight_request_body_bytes, updated_at
+SELECT max_api_keys_per_account, max_request_body_bytes, max_inflight_request_body_bytes, updated_at,
+    default_model, default_reasoning_effort
 FROM global_settings
 WHERE singleton;
 
@@ -140,6 +141,13 @@ UPDATE global_settings
 SET max_api_keys_per_account = sqlc.arg(max_api_keys_per_account),
     max_request_body_bytes = sqlc.arg(max_request_body_bytes),
     max_inflight_request_body_bytes = sqlc.arg(max_inflight_request_body_bytes),
+    updated_at = now()
+WHERE singleton;
+
+-- name: SetDefaultModel :execrows
+UPDATE global_settings
+SET default_model = sqlc.arg(model),
+    default_reasoning_effort = sqlc.arg(reasoning_effort),
     updated_at = now()
 WHERE singleton;
 

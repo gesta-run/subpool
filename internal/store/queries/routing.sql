@@ -116,7 +116,7 @@ VALUES (sqlc.arg(api_key_id), sqlc.arg(provider_account_id));
 -- name: ListAPIKeys :many
 SELECT k.id, k.pool_id, COALESCE(b.provider_account_id::text, '')::text AS provider_account_id,
     k.employee_id, e.name AS employee_name, k.key_hint, k.scopes, k.rate_limit, k.expires_at, k.revoked_at,
-    k.last_used_at, k.created_at
+    k.last_used_at, k.created_at, k.default_model, k.default_reasoning_effort
 FROM api_keys k
 JOIN employees e ON e.id = k.employee_id
 LEFT JOIN api_key_account_bindings b ON b.api_key_id = k.id
@@ -124,6 +124,11 @@ ORDER BY k.last_used_at DESC NULLS LAST, k.created_at DESC;
 
 -- name: RevokeAPIKey :execrows
 UPDATE api_keys SET revoked_at = now()
+WHERE id = sqlc.arg(id) AND revoked_at IS NULL;
+
+-- name: SetAPIKeyDefaultModel :execrows
+UPDATE api_keys
+SET default_model = sqlc.arg(model), default_reasoning_effort = sqlc.arg(reasoning_effort)
 WHERE id = sqlc.arg(id) AND revoked_at IS NULL;
 
 -- name: ResolveAPIKey :one
@@ -138,8 +143,11 @@ SELECT
     a.fast_mode_enabled, a.health_status, a.quota_snapshot, a.quota_checked_at,
     COALESCE(a.last_quota_error_code, '') AS last_quota_error_code, GREATEST(a.cooldown_until, a.overload_cooldown_until)::timestamptz AS cooldown_until,
     a.last_success_at, a.last_failure_at, a.created_at AS account_created_at,
-    a.updated_at AS account_updated_at, pa.enabled AS membership_enabled
+    a.updated_at AS account_updated_at, pa.enabled AS membership_enabled,
+    (CASE WHEN k.default_model != '' THEN k.default_model ELSE settings.default_model END)::text AS default_model,
+    (CASE WHEN k.default_model != '' THEN k.default_reasoning_effort ELSE settings.default_reasoning_effort END)::text AS default_reasoning_effort
 FROM api_keys k
+CROSS JOIN global_settings settings
 JOIN employees e ON e.id = k.employee_id
 JOIN pools p ON p.id = k.pool_id
 JOIN api_key_account_bindings b ON b.api_key_id = k.id

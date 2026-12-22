@@ -3,7 +3,9 @@ import { errorMessage, request } from '../api'
 import { copyText } from '../clipboard'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { CheckIcon, CopyIcon, KeyIcon, PlusIcon } from '../components/Icons'
+import { KeyModelDialog } from '../components/KeyModelDialog'
 import { Modal } from '../components/Modal'
+import { describeDefaultModel } from '../components/ModelEffortFields'
 import { PageSkeleton } from '../components/PageSkeleton'
 import { SelectMenu } from '../components/SelectMenu'
 import { StatePanel } from '../components/StatePanel'
@@ -21,6 +23,7 @@ interface APIKeysBodyProps {
   usedKeys: number
   onCreate: () => void
   onReload: () => void
+  onEditModel: (key: APIKeyRecord) => void
   onRemove: (key: APIKeyRecord) => void
 }
 
@@ -32,11 +35,12 @@ function APIKeysBody(props: APIKeysBodyProps) {
       <article><span>Used at least once</span><strong>{props.usedKeys}</strong></article>
     </div>
     {props.actionError ? <div className="inline-alert" role="alert">{props.actionError}</div> : null}
-    {props.loadError ? <StatePanel kind="error" title="API keys unavailable" description={props.loadError} actionLabel="Try again" onAction={props.onReload} /> : props.activeKeys.length === 0 ? <StatePanel kind="empty" title="No API keys issued" description="Create an employee key after at least one account pool is ready." actionLabel="Create API key" onAction={props.onCreate} /> : <div className="table-frame"><table><thead><tr><th>Employee</th><th>Key</th><th>Pool</th><th>Bound account</th><th>Last used</th><th>Created</th><th>Status</th><th><span className="sr-only">Actions</span></th></tr></thead>
+    {props.loadError ? <StatePanel kind="error" title="API keys unavailable" description={props.loadError} actionLabel="Try again" onAction={props.onReload} /> : props.activeKeys.length === 0 ? <StatePanel kind="empty" title="No API keys issued" description="Create an employee key after at least one account pool is ready." actionLabel="Create API key" onAction={props.onCreate} /> : <div className="table-frame"><table><thead><tr><th>Employee</th><th>Key</th><th>Pool</th><th>Bound account</th><th>Default model</th><th>Last used</th><th>Created</th><th>Status</th><th><span className="sr-only">Actions</span></th></tr></thead>
       <tbody>{props.activeKeys.map((key) => <tr key={key.id}>
         <td data-label="Employee"><strong>{key.employee_name}</strong></td><td data-label="Key"><code>sk-••••{key.key_hint}</code></td>
         <td data-label="Pool">{key.pool_name ?? props.pools.find((pool) => pool.id === key.pool_id)?.name ?? key.pool_id}</td>
         <td data-label="Bound account">{props.accounts.find((account) => account.id === key.provider_account_id)?.display_name ?? key.provider_account_id ?? 'Not assigned'}</td>
+        <td data-label="Default model"><button className="text-button" type="button" aria-label={`Change default model for ${key.employee_name}`} onClick={() => props.onEditModel(key)}>{describeDefaultModel(key.default_model) || 'Global default'}</button></td>
         <td data-label="Last used">{key.last_used_at ? new Date(key.last_used_at).toLocaleString() : 'Never'}</td><td data-label="Created">{new Date(key.created_at).toLocaleDateString()}</td>
         <td data-label="Status"><span className="status status--active"><i />active</span></td><td><button className="text-button text-button--danger" type="button" onClick={() => props.onRemove(key)}>Remove</button></td>
       </tr>)}</tbody></table></div>}
@@ -79,6 +83,7 @@ export function APIKeysPage() {
   const [copyError, setCopyError] = useState('')
   const [saving, setSaving] = useState(false)
   const [actionError, setActionError] = useState('')
+  const [editingModel, setEditingModel] = useState<APIKeyRecord | null>(null)
   const [pendingRemove, setPendingRemove] = useState<APIKeyRecord | null>(null)
 
   const activeKeys = keys.items.filter((key) => !key.revoked_at)
@@ -152,9 +157,10 @@ export function APIKeysPage() {
         <div><h2 id="keys-heading">API keys</h2><p>Issue one opaque key per employee. The full value is shown exactly once.</p></div>
         {!loading && !loadError && activeKeys.length > 0 ? <button className="button button--primary" type="button" onClick={() => { setActionError(''); setShowCreate(true) }}><PlusIcon className="button__icon" /> Create API key</button> : null}
       </header>
-      <APIKeysBody accounts={accounts.items} actionError={!showCreate ? actionError : ''} activeKeys={activeKeys} loadError={loadError} loading={loading} pools={pools.items} usedKeys={usedKeys} onCreate={() => setShowCreate(true)} onReload={() => { void keys.reload(); void pools.reload(); void accounts.reload() }} onRemove={setPendingRemove} />
+      <APIKeysBody accounts={accounts.items} actionError={!showCreate ? actionError : ''} activeKeys={activeKeys} loadError={loadError} loading={loading} pools={pools.items} usedKeys={usedKeys} onCreate={() => setShowCreate(true)} onReload={() => { void keys.reload(); void pools.reload(); void accounts.reload() }} onEditModel={setEditingModel} onRemove={setPendingRemove} />
       {showCreate ? <CreateKeyDialog actionError={actionError} employee={employee} employeeID={employeeID} employees={employees} expiryDays={expiryDays} poolID={poolID} pools={pools.items} poolsLoading={pools.loading} saving={saving} onClose={() => setShowCreate(false)} onCreate={() => void createKey()} onEmployeeChange={setEmployee} onEmployeeIDChange={setEmployeeID} onExpiryChange={setExpiryDays} onPoolChange={setPoolID} /> : null}
       {createdKey ? <CreatedKeyDialog copied={copied} copyError={copyError} secret={createdKey} onClose={closeSecret} onCopy={() => void copyCreatedKey()} /> : null}
+      {editingModel ? <KeyModelDialog apiKey={editingModel} pool={pools.items.find((pool) => pool.id === editingModel.pool_id)} onClose={() => setEditingModel(null)} onSaved={keys.reload} /> : null}
       {pendingRemove ? <ConfirmDialog
         title={`Remove ${pendingRemove.employee_name}'s API key?`}
         description="This key will stop working immediately. Historical token telemetry will be retained."

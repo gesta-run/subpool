@@ -35,6 +35,7 @@ type controlStore struct {
 	status           string
 	cooldown         *time.Time
 	settings         domain.Settings
+	keyDefaultModels map[string]domain.DefaultModel
 	accounts         []domain.ProviderAccount
 	accountByID      map[string]domain.ProviderAccount
 	membership       domain.PoolAccount
@@ -156,6 +157,17 @@ func (f *controlStore) GetSettings(context.Context) (domain.Settings, error) {
 }
 func (f *controlStore) UpdateSettings(_ context.Context, settings domain.Settings) error {
 	f.settings = settings
+	return nil
+}
+func (f *controlStore) SetDefaultModel(_ context.Context, choice domain.DefaultModel) error {
+	f.settings.DefaultModel = choice
+	return nil
+}
+func (f *controlStore) SetAPIKeyDefaultModel(_ context.Context, id string, choice domain.DefaultModel) error {
+	if f.keyDefaultModels == nil {
+		f.keyDefaultModels = map[string]domain.DefaultModel{}
+	}
+	f.keyDefaultModels[id] = choice
 	return nil
 }
 func (f *controlStore) PatchSettings(_ context.Context, update domain.SettingsUpdate, defaults domain.Settings) (domain.Settings, error) {

@@ -74,6 +74,8 @@ type Settings struct {
 	MaxRequestBodyBytes         int64     `json:"max_request_body_bytes"`
 	MaxInflightRequestBodyBytes int64     `json:"max_inflight_request_body_bytes"`
 	UpdatedAt                   time.Time `json:"updated_at"`
+
+	DefaultModel DefaultModel `json:"default_model"`
 }
 
 type Pool struct {
@@ -114,6 +116,9 @@ type APIKey struct {
 	RevokedAt         *time.Time `json:"revoked_at,omitempty"`
 	LastUsedAt        *time.Time `json:"last_used_at,omitempty"`
 	CreatedAt         time.Time  `json:"created_at"`
+
+	// DefaultModel is the key's own override. An empty model follows the global default.
+	DefaultModel DefaultModel `json:"default_model"`
 }
 
 type KeyRoute struct {
@@ -121,6 +126,8 @@ type KeyRoute struct {
 	Pool              Pool
 	Account           ProviderAccount
 	MembershipEnabled bool
+	// DefaultModel is the effective choice after applying the key's override.
+	DefaultModel DefaultModel
 }
 
 type UsageSummary struct {

@@ -31,17 +31,19 @@ type AntigravityToolSignature struct {
 }
 
 type ApiKey struct {
-	ID         string
-	PoolID     string
-	KeyHmac    []byte
-	KeyHint    string
-	Scopes     []string
-	RateLimit  int32
-	ExpiresAt  pgtype.Timestamptz
-	RevokedAt  pgtype.Timestamptz
-	LastUsedAt pgtype.Timestamptz
-	CreatedAt  pgtype.Timestamptz
-	EmployeeID string
+	ID                     string
+	PoolID                 string
+	KeyHmac                []byte
+	KeyHint                string
+	Scopes                 []string
+	RateLimit              int32
+	ExpiresAt              pgtype.Timestamptz
+	RevokedAt              pgtype.Timestamptz
+	LastUsedAt             pgtype.Timestamptz
+	CreatedAt              pgtype.Timestamptz
+	EmployeeID             string
+	DefaultModel           string
+	DefaultReasoningEffort string
 }
 
 type ApiKeyAccountBinding struct {
@@ -131,6 +133,8 @@ type GlobalSetting struct {
 	UpdatedAt                   pgtype.Timestamptz
 	MaxRequestBodyBytes         int64
 	MaxInflightRequestBodyBytes int64
+	DefaultModel                string
+	DefaultReasoningEffort      string
 }
 
 type Pool struct {

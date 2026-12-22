@@ -238,9 +238,7 @@ func (p *Postgres) UpdateProviderAccount(ctx context.Context, id string, update 
 
 func (p *Postgres) GetSettings(ctx context.Context) (domain.Settings, error) {
 	row, err := p.queries.GetSettings(ctx)
-	return domain.Settings{MaxAPIKeysPerAccount: int(row.MaxApiKeysPerAccount),
-		MaxRequestBodyBytes: row.MaxRequestBodyBytes, MaxInflightRequestBodyBytes: row.MaxInflightRequestBodyBytes,
-		UpdatedAt: row.UpdatedAt.Time}, wrapDB("get settings", err)
+	return settingsFromRow(row), wrapDB("get settings", err)
 }
 
 func (p *Postgres) UpdateSettings(ctx context.Context, settings domain.Settings) error {

@@ -310,7 +310,8 @@ func (q *Queries) GetProviderResetCredits(ctx context.Context, id string) (GetPr
 }
 
 const getSettings = `-- name: GetSettings :one
-SELECT max_api_keys_per_account, max_request_body_bytes, max_inflight_request_body_bytes, updated_at
+SELECT max_api_keys_per_account, max_request_body_bytes, max_inflight_request_body_bytes, updated_at,
+    default_model, default_reasoning_effort
 FROM global_settings
 WHERE singleton
 `
@@ -320,6 +321,8 @@ type GetSettingsRow struct {
 	MaxRequestBodyBytes         int64
 	MaxInflightRequestBodyBytes int64
 	UpdatedAt                   pgtype.Timestamptz
+	DefaultModel                string
+	DefaultReasoningEffort      string
 }
 
 func (q *Queries) GetSettings(ctx context.Context) (GetSettingsRow, error) {
@@ -330,6 +333,8 @@ func (q *Queries) GetSettings(ctx context.Context) (GetSettingsRow, error) {
 		&i.MaxRequestBodyBytes,
 		&i.MaxInflightRequestBodyBytes,
 		&i.UpdatedAt,
+		&i.DefaultModel,
+		&i.DefaultReasoningEffort,
 	)
 	return i, err
 }
@@ -586,6 +591,27 @@ WHERE id = $1
 
 func (q *Queries) ReleaseProviderResetCreditRefresh(ctx context.Context, id string) (int64, error) {
 	result, err := q.db.Exec(ctx, releaseProviderResetCreditRefresh, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setDefaultModel = `-- name: SetDefaultModel :execrows
+UPDATE global_settings
+SET default_model = $1,
+    default_reasoning_effort = $2,
+    updated_at = now()
+WHERE singleton
+`
+
+type SetDefaultModelParams struct {
+	Model           string
+	ReasoningEffort string
+}
+
+func (q *Queries) SetDefaultModel(ctx context.Context, arg SetDefaultModelParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setDefaultModel, arg.Model, arg.ReasoningEffort)
 	if err != nil {
 		return 0, err
 	}

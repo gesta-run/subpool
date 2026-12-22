@@ -444,6 +444,7 @@ func assertUsageActivity(t *testing.T, ctx context.Context, database *Postgres, 
 	if err != nil || len(listedKeys) == 0 || listedKeys[0].ID != key.ID || listedKeys[0].LastUsedAt == nil || !listedKeys[0].LastUsedAt.Equal(day) {
 		t.Fatalf("API keys with activity = %#v, %v", listedKeys, err)
 	}
+	assertDefaultModelResolution(t, database, key)
 	requestAt := day.Add(time.Hour)
 	if err = database.RecordRequestSuccess(ctx, account.ID, key.ID, requestAt); err != nil {
 		t.Fatal(err)

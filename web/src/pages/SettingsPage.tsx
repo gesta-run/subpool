@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useState } from 'react'
 import { errorMessage, request } from '../api'
+import { DefaultModelPanel } from '../components/DefaultModelPanel'
 import { PageSkeleton } from '../components/PageSkeleton'
 import { StatePanel } from '../components/StatePanel'
 import { Spinner } from '../components/Spinner'
@@ -106,20 +107,21 @@ function useSettingsForm() {
     }
   }
 
-  return { keyLimit, bodyLimit, bufferLimit, fieldErrors, loading, saving, error, saved, load, validateField, change, save }
+  return { defaultModel: persistedSettings?.default_model, keyLimit, bodyLimit, bufferLimit, fieldErrors, loading, saving, error, saved, load, validateField, change, save }
 }
 
 export function SettingsPage() {
-  const { keyLimit, bodyLimit, bufferLimit, fieldErrors, loading, saving, error, saved, load, validateField, change, save } = useSettingsForm()
+  const { defaultModel, keyLimit, bodyLimit, bufferLimit, fieldErrors, loading, saving, error, saved, load, validateField, change, save } = useSettingsForm()
   return (
     <section aria-labelledby="settings-heading">
       <header className="page-heading">
         <div>
           <h2 id="settings-heading">Global settings</h2>
-          <p>Configure routing capacity and request limits for this deployment.</p>
+          <p>Configure the default model, routing capacity, and request limits for this deployment.</p>
         </div>
       </header>
-      {loading ? <PageSkeleton variant="settings" /> : error && keyLimit === '' ? <StatePanel kind="error" title="Settings unavailable" description={error} actionLabel="Try again" onAction={() => void load()} /> : (
+      {loading ? <PageSkeleton variant="settings" /> : error && keyLimit === '' ? <StatePanel kind="error" title="Settings unavailable" description={error} actionLabel="Try again" onAction={() => void load()} /> : <>
+        <DefaultModelPanel initial={defaultModel ?? { model: '', reasoning_effort: '' }} />
         <form className="settings-panel form-stack" noValidate onSubmit={(event) => void save(event)}>
           <fieldset className="settings-section" disabled={saving}>
             <legend>Employee capacity</legend>
@@ -151,7 +153,7 @@ export function SettingsPage() {
           {saved ? <p className="save-confirmation" role="status">Global settings saved.</p> : null}
           <div className="form-actions"><button className="button button--primary" type="submit" disabled={saving}>{saving ? <><Spinner /> Saving…</> : 'Save setting'}</button></div>
         </form>
-      )}
+      </>}
     </section>
   )
 }

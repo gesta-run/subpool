@@ -45,6 +45,7 @@ type Store interface {
 	GetSettings(context.Context) (domain.Settings, error)
 	UpdateSettings(context.Context, domain.Settings) error
 	PatchSettings(context.Context, domain.SettingsUpdate, domain.Settings) (domain.Settings, error)
+	SetDefaultModel(context.Context, domain.DefaultModel) error
 	RecordAdminLoginAttempt(context.Context, []string, bool, time.Time) (bool, error)
 	CreateAdminSession(context.Context, []byte, time.Time) error
 	AdminSessionActive(context.Context, []byte, time.Time) (bool, error)
@@ -60,6 +61,7 @@ type Store interface {
 	CreateAPIKeyAndBind(context.Context, domain.APIKey) (string, error)
 	ListAPIKeys(context.Context) ([]domain.APIKey, error)
 	RevokeAPIKey(context.Context, string) error
+	SetAPIKeyDefaultModel(context.Context, string, domain.DefaultModel) error
 	ResolveAPIKey(context.Context, []byte) (domain.KeyRoute, error)
 	ResolvePinnedAPIKey(context.Context, []byte, string, string) (domain.KeyRoute, error)
 	ResolveSessionAccount(context.Context, string, []byte) (domain.ProviderAccount, error)

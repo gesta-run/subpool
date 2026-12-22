@@ -122,6 +122,19 @@ and pay-as-you-go balances are not covered by this integration.
 
 For authorization methods, supported endpoints, and provider-specific limitations, see [Provider accounts](docs/provider-accounts.md).
 
+#### Default model
+
+Automated services can send `"model": "default"` instead of naming a model. Subpool
+replaces it with the model and reasoning effort chosen under **Settings → Default
+model** before routing; an API key can override that pair on the **API keys** page.
+Changes apply to the next request without redeploying clients. The response reports
+the model that actually ran, and the chosen effort replaces any effort in the request.
+
+`default` works on Chat Completions and HTTP Responses, not on the Responses
+WebSocket. Requests that name a model are unchanged. When a pool has promotional
+credits enabled, default-model requests use them first and then fall back to the
+pool's existing route; they need no entry in the pool's credit model mapping.
+
 After creating an employee API key, configure Codex on each user's machine to route requests through Subpool. Edit the user-level Codex configuration file:
 
 - Linux: `/home/<username>/.codex/config.toml` (or `~/.codex/config.toml`)
