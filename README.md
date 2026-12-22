@@ -162,6 +162,20 @@ responses_websockets_v2 = true
 
 Save the file, then restart Codex so the new provider and WebSocket settings are loaded. Codex subscription accounts normally use a dedicated upstream WebSocket, while GitHub Copilot and OpenAI-compatible accounts use the HTTP/SSE bridge.
 
+#### Viewing pool quota in clients (Paseo & T3 Code)
+
+Employees can check their pool's aggregated quota and personal key token usage using the same employee API key via `GET /v1/subpool/quota`:
+
+- **T3 Code** (built-in HTTP usage-limit source, no plugin needed):
+  In **Settings → Usage Limit Sources**, add an **HTTP** source with:
+  - **URL**: `https://subpool.example.com/v1/subpool/quota?format=http-quota`
+  - **Token**: your employee API key (`sk-...`)
+- **Paseo** (using the bundled `subpool-usage-source` plugin in [integrations/paseo/subpool-usage-source](integrations/paseo/subpool-usage-source)):
+  ```bash
+  paseo plugin add git:gesta-run/subpool:integrations/paseo/subpool-usage-source
+  ```
+  The plugin reads `[model_providers.subpool]` (`base_url` and `experimental_bearer_token` or `env_key`) from `~/.codex/config.toml` (or `SUBPOOL_API_BASE` / `SUBPOOL_API_KEY` env vars). If you previously logged into a direct ChatGPT account in `~/.codex/auth.json` that you no longer use, remove or back it up so Paseo's built-in Codex usage source does not display stale direct-account limits alongside Subpool.
+
 #### Optional: Codex V2 compaction with GitHub Copilot
 
 Deploy a Subpool build containing the V2 compaction adapter **before** enabling
