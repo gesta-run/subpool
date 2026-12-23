@@ -350,7 +350,7 @@ func TestHandleQuotaHTTPQuotaFormatForT3Code(t *testing.T) {
 		}
 	}
 	exhausted := account("acct-secret-1", domain.ProviderCodex, "Team A", `{
-		"plan_type": "pro",
+		"plan_type": "prolite",
 		"usage_allowed": false,
 		"weekly": {"used_percent": 100, "window_seconds": 604800, "reset_at": `+jsonInt(exhaustedReset.Unix())+`}
 	}`)
@@ -375,7 +375,7 @@ func TestHandleQuotaHTTPQuotaFormatForT3Code(t *testing.T) {
 	}
 	_, mux := newQuotaTestServer(t, st, now)
 
-	exhaustedWindow := httpQuotaWindow{ID: "1:weekly", Kind: "weekly", Label: "Team A · Weekly", UsedPercent: 100, ResetsAt: exhaustedReset.Format(time.RFC3339)}
+	exhaustedWindow := httpQuotaWindow{ID: "1:weekly", Kind: "weekly", Label: "Team A · Pro $100 · Weekly", UsedPercent: 100, ResetsAt: exhaustedReset.Format(time.RFC3339)}
 	for _, tc := range []struct {
 		name     string
 		accounts []domain.ProviderAccount
@@ -386,8 +386,8 @@ func TestHandleQuotaHTTPQuotaFormatForT3Code(t *testing.T) {
 			accounts: []domain.ProviderAccount{exhausted, healthy, credits},
 			want: []httpQuotaAccount{
 				{ID: "available", Label: "Available (2)", Windows: []httpQuotaWindow{
-					{ID: "2:five_hour", Kind: "session", Label: "Team B · 5-hour", UsedPercent: 20, ResetsAt: sessionReset.Format(time.RFC3339)},
-					{ID: "2:weekly", Kind: "weekly", Label: "Team B · Weekly", UsedPercent: 30, ResetsAt: weeklyReset.Format(time.RFC3339)},
+					{ID: "2:five_hour", Kind: "session", Label: "Team B · Pro $200 · 5-hour", UsedPercent: 20, ResetsAt: sessionReset.Format(time.RFC3339)},
+					{ID: "2:weekly", Kind: "weekly", Label: "Team B · Pro $200 · Weekly", UsedPercent: 30, ResetsAt: weeklyReset.Format(time.RFC3339)},
 					{ID: "3:openai_api_credits", Kind: "other", Label: "API · API credits", UsedPercent: 25, ResetsAt: creditsExpiry.Format(time.RFC3339)},
 				}},
 				{ID: "unavailable", Label: "Unavailable (1)", Windows: []httpQuotaWindow{exhaustedWindow}},
@@ -438,6 +438,26 @@ func TestHandleQuotaHTTPQuotaFormatForT3Code(t *testing.T) {
 			t.Fatalf("status = %d, want 400", rec.Code)
 		}
 	})
+}
+
+func TestHTTPQuotaAccountName(t *testing.T) {
+	for _, tc := range []struct {
+		provider, plan, want string
+	}{
+		{domain.ProviderCodex, "plus", "Team A · Plus $20"},
+		{domain.ProviderCodex, "prolite", "Team A · Pro $100"},
+		{domain.ProviderCodex, "pro", "Team A · Pro $200"},
+		{domain.ProviderCodex, "promax", "Team A · Pro $500"},
+		{domain.ProviderCodex, "business", "Team A · business"},
+		{domain.ProviderCodex, "", "Team A"},
+		{"", "pro", "Team A · Pro $200"},
+		{domain.ProviderCopilot, "pro", "Team A"},
+	} {
+		account := domain.ProviderAccount{Provider: tc.provider, DisplayName: "Team A"}
+		if got := httpQuotaAccountName(account, tc.plan); got != tc.want {
+			t.Errorf("provider %q plan %q: got %q, want %q", tc.provider, tc.plan, got, tc.want)
+		}
+	}
 }
 
 func jsonInt(v int64) string {
