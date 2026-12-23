@@ -212,7 +212,7 @@ func buildHTTPQuotaResponse(accounts []domain.ProviderAccount, now time.Time) ht
 	availableCount := 0
 	for i, account := range accounts {
 		parsed := parseAccountQuota(account)
-		windows := accountHTTPQuotaWindows(strconv.Itoa(i+1), account.DisplayName, parsed)
+		windows := accountHTTPQuotaWindows(strconv.Itoa(i+1), httpQuotaAccountName(account, parsed.planType), parsed)
 		if isQuotaAccountAvailable(account, parsed, now) {
 			availableCount++
 			available.Windows = append(available.Windows, windows...)
@@ -231,6 +231,34 @@ func buildHTTPQuotaResponse(accounts []domain.ProviderAccount, now time.Time) ht
 		groups = append(groups, unavailable)
 	}
 	return httpQuotaResponse{Version: 1, Accounts: groups}
+}
+
+// httpQuotaAccountName adds the subscription plan to Codex account names.
+func httpQuotaAccountName(account domain.ProviderAccount, planType string) string {
+	if account.Provider != "" && account.Provider != domain.ProviderCodex {
+		return account.DisplayName
+	}
+	if plan := codexPlanLabel(planType); plan != "" {
+		return account.DisplayName + " · " + plan
+	}
+	return account.DisplayName
+}
+
+// codexPlanLabel names a ChatGPT plan with its monthly US list price. Plans
+// without a single fixed price keep the upstream name.
+func codexPlanLabel(planType string) string {
+	switch planType {
+	case "plus":
+		return "Plus $20"
+	case "prolite":
+		return "Pro $100"
+	case "pro":
+		return "Pro $200"
+	case "promax":
+		return "Pro $500"
+	default:
+		return planType
+	}
 }
 
 // accountHTTPQuotaWindows keys windows by position in the pool because upstream
