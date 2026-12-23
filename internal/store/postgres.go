@@ -161,7 +161,8 @@ func (p *Postgres) ListPoolQuotaAccounts(ctx context.Context, poolID string) ([]
 	for _, row := range rows {
 		accounts = append(accounts, domain.ProviderAccount{
 			ID: row.ID, Provider: row.Provider, CredentialType: row.CredentialType,
-			Status: row.Status, HealthStatus: row.HealthStatus,
+			DisplayName: row.DisplayName,
+			Status:      row.Status, HealthStatus: row.HealthStatus,
 			QuotaSnapshot: row.QuotaSnapshot, QuotaCheckedAt: optionalTime(row.QuotaCheckedAt),
 			LastQuotaErrorCode: row.LastQuotaErrorCode, CooldownUntil: optionalTime(row.CooldownUntil),
 		})

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -331,99 +332,102 @@ func TestHandleQuotaReturns503OnStoreErrors(t *testing.T) {
 func TestHandleQuotaHTTPQuotaFormatForT3Code(t *testing.T) {
 	now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
 	checked := now.Add(-2 * time.Minute)
-	reset1 := now.Add(2 * time.Hour).Unix()
-	reset2 := now.Add(1 * time.Hour).Unix()
-	weeklyReset := now.Add(48 * time.Hour).Unix()
+	sessionReset := now.Add(2 * time.Hour)
+	weeklyReset := now.Add(48 * time.Hour)
+	exhaustedReset := now.Add(24 * time.Hour)
+	creditsExpiry := now.Add(720 * time.Hour)
 
-	acc1 := domain.ProviderAccount{
-		ID:             "acct-secret-1",
-		Provider:       domain.ProviderCodex,
-		CredentialType: domain.CredentialSubscription,
-		DisplayName:    "Secret Account 1",
-		Email:          "secret1@corp.example",
-		Status:         domain.AccountActive,
-		HealthStatus:   domain.HealthHealthy,
-		QuotaCheckedAt: &checked,
-		QuotaSnapshot: json.RawMessage(`{
-			"plan_type": "pro",
-			"usage_allowed": true,
-			"five_hour": {"used_percent": 20, "remaining_percent": 80, "window_seconds": 18000, "reset_at": ` + jsonInt(reset1) + `},
-			"weekly": {"used_percent": 30, "remaining_percent": 70, "window_seconds": 604800, "reset_at": ` + jsonInt(weeklyReset) + `}
-		}`),
+	account := func(id, provider, name, snapshot string) domain.ProviderAccount {
+		return domain.ProviderAccount{
+			ID:             id,
+			Provider:       provider,
+			DisplayName:    name,
+			Email:          id + "@corp.example",
+			Status:         domain.AccountActive,
+			HealthStatus:   domain.HealthHealthy,
+			QuotaCheckedAt: &checked,
+			QuotaSnapshot:  json.RawMessage(snapshot),
+		}
 	}
-	acc2 := domain.ProviderAccount{
-		ID:             "acct-secret-2",
-		Provider:       domain.ProviderCodex,
-		CredentialType: domain.CredentialSubscription,
-		DisplayName:    "Secret Account 2",
-		Email:          "secret2@corp.example",
-		Status:         domain.AccountActive,
-		HealthStatus:   domain.HealthHealthy,
-		QuotaCheckedAt: &checked,
-		QuotaSnapshot: json.RawMessage(`{
-			"plan_type": "pro",
-			"usage_allowed": true,
-			"five_hour": {"used_percent": 60, "remaining_percent": 40, "window_seconds": 18000, "reset_at": ` + jsonInt(reset2) + `},
-			"weekly": {"used_percent": 50, "remaining_percent": 50, "window_seconds": 604800, "reset_at": ` + jsonInt(weeklyReset) + `}
-		}`),
-	}
+	exhausted := account("acct-secret-1", domain.ProviderCodex, "Team A", `{
+		"plan_type": "pro",
+		"usage_allowed": false,
+		"weekly": {"used_percent": 100, "window_seconds": 604800, "reset_at": `+jsonInt(exhaustedReset.Unix())+`}
+	}`)
+	healthy := account("acct-secret-2", domain.ProviderCodex, "Team B", `{
+		"plan_type": "pro",
+		"usage_allowed": true,
+		"five_hour": {"used_percent": 20, "window_seconds": 18000, "reset_at": `+jsonInt(sessionReset.Unix())+`},
+		"weekly": {"used_percent": 30, "window_seconds": 604800, "reset_at": `+jsonInt(weeklyReset.Unix())+`}
+	}`)
+	credits := account("acct-secret-3", domain.ProviderOpenAICompatible, "API", `{
+		"plan_type": "openai_api_credits",
+		"balance": {"granted_usd": 100, "used_usd": 25, "remaining_usd": 75, "expires_at": `+jsonInt(creditsExpiry.Unix())+`}
+	}`)
 
 	st := &fakeStore{
 		route: domain.KeyRoute{
 			Key:               domain.APIKey{ID: "key-1", KeyHint: "sk-...1234", Scopes: []string{"responses"}},
 			Pool:              domain.Pool{ID: "pool-codex", Name: "Codex Team", Provider: domain.ProviderCodex},
-			Account:           acc1,
+			Account:           healthy,
 			MembershipEnabled: true,
 		},
-		quotaAccounts: []domain.ProviderAccount{acc1, acc2},
 	}
-
 	_, mux := newQuotaTestServer(t, st, now)
 
-	t.Run("http-quota v1 format", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/v1/subpool/quota?format=http-quota", nil)
-		req.Header.Set("Authorization", "Bearer sk-employee")
-		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, req)
+	exhaustedWindow := httpQuotaWindow{ID: "1:weekly", Kind: "weekly", Label: "Team A · Weekly", UsedPercent: 100, ResetsAt: exhaustedReset.Format(time.RFC3339)}
+	for _, tc := range []struct {
+		name     string
+		accounts []domain.ProviderAccount
+		want     []httpQuotaAccount
+	}{
+		{
+			name:     "lists available accounts before unavailable ones",
+			accounts: []domain.ProviderAccount{exhausted, healthy, credits},
+			want: []httpQuotaAccount{
+				{ID: "available", Label: "Available (2)", Windows: []httpQuotaWindow{
+					{ID: "2:five_hour", Kind: "session", Label: "Team B · 5-hour", UsedPercent: 20, ResetsAt: sessionReset.Format(time.RFC3339)},
+					{ID: "2:weekly", Kind: "weekly", Label: "Team B · Weekly", UsedPercent: 30, ResetsAt: weeklyReset.Format(time.RFC3339)},
+					{ID: "3:openai_api_credits", Kind: "other", Label: "API · API credits", UsedPercent: 25, ResetsAt: creditsExpiry.Format(time.RFC3339)},
+				}},
+				{ID: "unavailable", Label: "Unavailable (1)", Windows: []httpQuotaWindow{exhaustedWindow}},
+			},
+		},
+		{
+			name:     "shows when nothing is available",
+			accounts: []domain.ProviderAccount{exhausted},
+			want: []httpQuotaAccount{
+				{ID: "available", Label: "Available (0)", Windows: []httpQuotaWindow{}},
+				{ID: "unavailable", Label: "Unavailable (1)", Windows: []httpQuotaWindow{exhaustedWindow}},
+			},
+		},
+		{name: "returns an empty list for an empty pool", want: []httpQuotaAccount{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st.quotaAccounts = tc.accounts
+			req := httptest.NewRequest(http.MethodGet, "/v1/subpool/quota?format=http-quota", nil)
+			req.Header.Set("Authorization", "Bearer sk-employee")
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
 
-		if rec.Code != http.StatusOK {
-			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
-		}
-		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
-			t.Fatalf("Cache-Control = %q, want no-store", got)
-		}
-		body := rec.Body.String()
-		for _, forbidden := range []string{"acct-secret-1", "acct-secret-2", "Secret Account", "secret1@corp.example", "secret2@corp.example"} {
-			if strings.Contains(body, forbidden) {
-				t.Fatalf("http-quota response leaked upstream identifier %q: %s", forbidden, body)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 			}
-		}
-
-		var resp httpQuotaResponse
-		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
-			t.Fatal(err)
-		}
-		if resp.Version != 1 {
-			t.Fatalf("version = %d, want 1", resp.Version)
-		}
-		if len(resp.Accounts) != 2 {
-			t.Fatalf("accounts len = %d, want 2: %#v", len(resp.Accounts), resp.Accounts)
-		}
-		poolAcc := resp.Accounts[0]
-		if poolAcc.ID != "pool-codex" || poolAcc.Label != "Codex Team (2/2 available)" || len(poolAcc.Windows) != 2 {
-			t.Fatalf("pool account = %#v", poolAcc)
-		}
-		if poolAcc.Windows[0].Kind != "session" || poolAcc.Windows[0].UsedPercent != 40 || poolAcc.Windows[0].ResetsAt != time.Unix(reset2, 0).UTC().Format(time.RFC3339) {
-			t.Fatalf("pool 5h window = %#v", poolAcc.Windows[0])
-		}
-		if poolAcc.Windows[1].Kind != "weekly" || poolAcc.Windows[1].UsedPercent != 40 || poolAcc.Windows[1].ResetsAt != time.Unix(weeklyReset, 0).UTC().Format(time.RFC3339) {
-			t.Fatalf("pool weekly window = %#v", poolAcc.Windows[1])
-		}
-		assignedAcc := resp.Accounts[1]
-		if assignedAcc.ID != "pool-codex:assigned" || assignedAcc.Label != "Codex Team · Assigned account (pro)" || len(assignedAcc.Windows) != 2 || assignedAcc.Windows[0].UsedPercent != 20 {
-			t.Fatalf("assigned account = %#v", assignedAcc)
-		}
-	})
+			if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+				t.Fatalf("Cache-Control = %q, want no-store", got)
+			}
+			if body := rec.Body.String(); strings.Contains(body, "acct-secret") || strings.Contains(body, "@corp.example") {
+				t.Fatalf("http-quota response leaked an upstream ID or email: %s", body)
+			}
+			var got httpQuotaResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if want := (httpQuotaResponse{Version: 1, Accounts: tc.want}); !reflect.DeepEqual(got, want) {
+				t.Fatalf("response = %#v, want %#v", got, want)
+			}
+		})
+	}
 
 	t.Run("invalid format returns 400", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/v1/subpool/quota?format=unknown", nil)
