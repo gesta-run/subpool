@@ -927,8 +927,11 @@ func TestPostgresListPoolQuotaAccountsIncludesCoolingDownAndExcludesDisabled(t *
 		t.Fatalf("ListPoolQuotaAccounts = %#v", got)
 	}
 	for _, account := range got {
-		if account.Email != "" || account.DisplayName != "" || len(account.CredentialCiphertext) != 0 {
+		if account.Email != "" || len(account.CredentialCiphertext) != 0 {
 			t.Fatalf("ListPoolQuotaAccounts leaked sensitive account metadata: %#v", account)
+		}
+		if account.DisplayName == "" {
+			t.Fatalf("missing display name on %#v", account)
 		}
 		if account.QuotaCheckedAt == nil || len(account.QuotaSnapshot) == 0 {
 			t.Fatalf("missing quota metadata on %#v", account)

@@ -162,12 +162,13 @@ func (s *Server) handleQuota(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	poolSummary, quotaSummary, assigned := summarizePoolQuota(route, accounts, now)
 	if format == "http-quota" {
 		w.Header().Set("Cache-Control", "no-store")
-		writeJSON(w, http.StatusOK, buildHTTPQuotaResponse(poolSummary, quotaSummary, assigned))
+		writeJSON(w, http.StatusOK, buildHTTPQuotaResponse(accounts, now))
 		return
 	}
+
+	poolSummary, quotaSummary, assigned := summarizePoolQuota(route, accounts, now)
 
 	totalUsage, err := s.store.GetUsageTotals(ctx, domain.UsageSummaryFilter{APIKeyID: route.Key.ID})
 	if err != nil {
@@ -203,72 +204,58 @@ func (s *Server) handleQuota(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func buildHTTPQuotaResponse(pool quotaPoolSummary, summary poolQuotaSummary, assigned *assignedAccountQuota) httpQuotaResponse {
-	poolID := strings.TrimSpace(pool.ID)
-	if poolID == "" {
-		poolID = "subpool"
+// buildHTTPQuotaResponse groups pool accounts by availability, with one row per
+// account quota, so clients can see what is left and which account holds it.
+func buildHTTPQuotaResponse(accounts []domain.ProviderAccount, now time.Time) httpQuotaResponse {
+	available := httpQuotaAccount{ID: "available", Windows: []httpQuotaWindow{}}
+	unavailable := httpQuotaAccount{ID: "unavailable", Windows: []httpQuotaWindow{}}
+	availableCount := 0
+	for i, account := range accounts {
+		parsed := parseAccountQuota(account)
+		windows := accountHTTPQuotaWindows(strconv.Itoa(i+1), account.DisplayName, parsed)
+		if isQuotaAccountAvailable(account, parsed, now) {
+			availableCount++
+			available.Windows = append(available.Windows, windows...)
+		} else {
+			unavailable.Windows = append(unavailable.Windows, windows...)
+		}
 	}
-	poolName := strings.TrimSpace(pool.Name)
-	if poolName == "" {
-		poolName = "Subpool"
-	}
-	poolLabel := poolName
-	if pool.AccountsTotal > 0 {
-		poolLabel = poolName + " (" + strconv.Itoa(pool.AccountsAvailable) + "/" + strconv.Itoa(pool.AccountsTotal) + " available)"
-	}
+	available.Label = "Available (" + strconv.Itoa(availableCount) + ")"
+	unavailable.Label = "Unavailable (" + strconv.Itoa(len(accounts)-availableCount) + ")"
 
-	accounts := make([]httpQuotaAccount, 0, 2)
-	poolWindows := make([]httpQuotaWindow, 0, 4)
-	if summary.FiveHour != nil {
-		poolWindows = append(poolWindows, toHTTPQuotaWindow("five_hour", "session", "5-hour", summary.FiveHour.UsedPercent, summary.FiveHour.ResetAt))
+	groups := make([]httpQuotaAccount, 0, 2)
+	if len(accounts) > 0 {
+		groups = append(groups, available)
 	}
-	if summary.Weekly != nil {
-		poolWindows = append(poolWindows, toHTTPQuotaWindow("weekly", "weekly", "Weekly", summary.Weekly.UsedPercent, summary.Weekly.ResetAt))
+	if availableCount < len(accounts) {
+		groups = append(groups, unavailable)
 	}
-	if summary.Monthly != nil {
-		poolWindows = append(poolWindows, toHTTPQuotaWindow("monthly", "monthly", "Monthly", summary.Monthly.UsedPercent, summary.Monthly.ResetAt))
-	}
-	if summary.CopilotCredits != nil && !summary.CopilotCredits.Unlimited && summary.CopilotCredits.Entitlement > 0 {
-		poolWindows = append(poolWindows, toHTTPQuotaWindow("copilot_credits", "other", "Copilot credits", 100-summary.CopilotCredits.RemainingPercent, summary.CopilotCredits.ResetAt))
-	}
-	if summary.OpenAIAPICredits != nil && summary.OpenAIAPICredits.GrantedUSD > 0 {
-		usedPct := (summary.OpenAIAPICredits.UsedUSD / summary.OpenAIAPICredits.GrantedUSD) * 100
-		poolWindows = append(poolWindows, toHTTPQuotaWindow("openai_api_credits", "other", "API credits", usedPct, summary.OpenAIAPICredits.ExpiresAt))
-	}
-	accounts = append(accounts, httpQuotaAccount{
-		ID:      poolID,
-		Label:   poolLabel,
-		Windows: poolWindows,
-	})
+	return httpQuotaResponse{Version: 1, Accounts: groups}
+}
 
-	if pool.AccountsTotal > 1 && assigned != nil {
-		assignedWindows := make([]httpQuotaWindow, 0, 3)
-		if assigned.FiveHour != nil {
-			assignedWindows = append(assignedWindows, toHTTPQuotaWindow("five_hour", "session", "5-hour", assigned.FiveHour.UsedPercent, assigned.FiveHour.ResetAt))
-		}
-		if assigned.Weekly != nil {
-			assignedWindows = append(assignedWindows, toHTTPQuotaWindow("weekly", "weekly", "Weekly", assigned.Weekly.UsedPercent, assigned.Weekly.ResetAt))
-		}
-		if assigned.Monthly != nil {
-			assignedWindows = append(assignedWindows, toHTTPQuotaWindow("monthly", "monthly", "Monthly", assigned.Monthly.UsedPercent, assigned.Monthly.ResetAt))
-		}
-		if len(assignedWindows) > 0 {
-			assignedLabel := poolName + " · Assigned account"
-			if assigned.PlanType != "" {
-				assignedLabel += " (" + assigned.PlanType + ")"
-			}
-			accounts = append(accounts, httpQuotaAccount{
-				ID:      poolID + ":assigned",
-				Label:   assignedLabel,
-				Windows: assignedWindows,
-			})
-		}
+// accountHTTPQuotaWindows keys windows by position in the pool because upstream
+// account IDs must not reach employees.
+func accountHTTPQuotaWindows(position, name string, quota parsedAccountQuota) []httpQuotaWindow {
+	windows := make([]httpQuotaWindow, 0, 3)
+	add := func(id, kind, label string, usedPercent float64, resetAt int64) {
+		windows = append(windows, toHTTPQuotaWindow(position+":"+id, kind, name+" · "+label, usedPercent, resetAt))
 	}
-
-	return httpQuotaResponse{
-		Version:  1,
-		Accounts: accounts,
+	if w := quota.fiveHour; w != nil {
+		add("five_hour", "session", "5-hour", w.UsedPercent, w.ResetAt)
 	}
+	if w := quota.weekly; w != nil {
+		add("weekly", "weekly", "Weekly", w.UsedPercent, w.ResetAt)
+	}
+	if w := quota.monthly; w != nil {
+		add("monthly", "monthly", "Monthly", w.UsedPercent, w.ResetAt)
+	}
+	if c := quota.copilotCredits; c != nil && !c.Unlimited && c.Entitlement > 0 {
+		add("copilot_credits", "other", "Copilot credits", 100-c.RemainingPercent, c.ResetAt)
+	}
+	if c := quota.openaiCredits; c != nil && c.GrantedUSD > 0 {
+		add("openai_api_credits", "other", "API credits", c.UsedUSD/c.GrantedUSD*100, c.ExpiresAt)
+	}
+	return windows
 }
 
 func toHTTPQuotaWindow(id, kind, label string, usedPercent float64, resetAt int64) httpQuotaWindow {
