@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gesta-run/subpool/internal/domain"
+	"github.com/gesta-run/subpool/internal/id"
 )
 
 func TestPostgresAdminLoginAttemptTracksInvalidCredentials(t *testing.T) {
@@ -868,37 +870,45 @@ func TestPostgresListPoolQuotaAccountsIncludesCoolingDownAndExcludesDisabled(t *
 
 	checkedAt := time.Now().UTC().Truncate(time.Microsecond)
 	cooldownUntil := checkedAt.Add(15 * time.Minute)
-	activeID := "00000000-0000-4000-8000-000000009301"
-	coolingID := "00000000-0000-4000-8000-000000009302"
-	disabledID := "00000000-0000-4000-8000-000000009303"
-	membershipDisabledID := "00000000-0000-4000-8000-000000009304"
-	poolID := "00000000-0000-4000-8000-000000009305"
+	newID := func() string {
+		t.Helper()
+		value, err := id.New()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	activeID, coolingID := newID(), newID()
+	disabledID, membershipDisabledID := newID(), newID()
+	poolID := newID()
 
 	for _, acc := range []domain.ProviderAccount{
 		{
 			ID: activeID, Provider: domain.ProviderCodex, CredentialType: domain.CredentialSubscription,
-			DisplayName: "Secret Active", Email: "active@example.test", SubjectHMAC: bytes.Repeat([]byte{201}, 32),
+			DisplayName: "Secret Active", Email: "active@example.test",
 			CredentialCiphertext: []byte("secret-1"), Status: domain.AccountActive, HealthStatus: domain.HealthHealthy,
 			QuotaSnapshot: json.RawMessage(`{"plan_type":"pro","usage_allowed":true}`), QuotaCheckedAt: &checkedAt,
 		},
 		{
 			ID: coolingID, Provider: domain.ProviderCodex, CredentialType: domain.CredentialSubscription,
-			DisplayName: "Secret Cooling", Email: "cooling@example.test", SubjectHMAC: bytes.Repeat([]byte{202}, 32),
+			DisplayName: "Secret Cooling", Email: "cooling@example.test",
 			CredentialCiphertext: []byte("secret-2"), Status: domain.AccountCoolingDown, HealthStatus: domain.HealthHealthy,
 			QuotaSnapshot: json.RawMessage(`{"plan_type":"plus","usage_allowed":false}`), QuotaCheckedAt: &checkedAt,
 			LastQuotaErrorCode: "quota_probe_rate_limited",
 		},
 		{
 			ID: disabledID, Provider: domain.ProviderCodex, CredentialType: domain.CredentialSubscription,
-			DisplayName: "Disabled", SubjectHMAC: bytes.Repeat([]byte{203}, 32),
+			DisplayName:          "Disabled",
 			CredentialCiphertext: []byte("secret-3"), Status: domain.AccountDisabled,
 		},
 		{
 			ID: membershipDisabledID, Provider: domain.ProviderCodex, CredentialType: domain.CredentialSubscription,
-			DisplayName: "Membership Disabled", SubjectHMAC: bytes.Repeat([]byte{204}, 32),
+			DisplayName:          "Membership Disabled",
 			CredentialCiphertext: []byte("secret-4"), Status: domain.AccountActive,
 		},
 	} {
+		subject := sha256.Sum256([]byte(acc.ID))
+		acc.SubjectHMAC = subject[:]
 		if err := database.CreateProviderAccount(ctx, acc); err != nil {
 			t.Fatal(err)
 		}
@@ -907,7 +917,7 @@ func TestPostgresListPoolQuotaAccountsIncludesCoolingDownAndExcludesDisabled(t *
 		t.Fatal(err)
 	}
 	pool := domain.Pool{
-		ID: poolID, Name: "Quota Accounts Test Pool", Provider: domain.ProviderCodex,
+		ID: poolID, Name: "Quota Accounts Test Pool " + poolID, Provider: domain.ProviderCodex,
 		Accounts: []domain.PoolAccount{
 			{ProviderAccountID: activeID, Weight: 1, Priority: 0, Enabled: true},
 			{ProviderAccountID: coolingID, Weight: 1, Priority: 1, Enabled: true},
