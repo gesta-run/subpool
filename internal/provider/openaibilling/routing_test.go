@@ -27,7 +27,13 @@ func TestPromotionalBudgetFailsClosed(t *testing.T) {
 		{"expired during billing outage", 10, 0, -time.Second, 72 * time.Hour, "quota_probe_rate_limited", false, false},
 		{"depleted during billing outage", 10, 0, time.Hour, 72 * time.Hour, "quota_probe_rate_limited", true, false},
 		{"purchased balance during billing outage", 10, 1, time.Hour, 72 * time.Hour, "quota_probe_rate_limited", false, false},
-		{"auth failure", 10, 0, time.Hour, 0, "authorization_expired", false, false},
+		{"billing service unavailable", 10, 0, time.Hour, 16 * time.Hour, "quota_unavailable", false, true},
+		{"unreadable billing response", 10, 0, time.Hour, 16 * time.Hour, "invalid_usage_response", false, true},
+		{"exhausted during unavailable billing", 0, 0, time.Hour, 16 * time.Hour, "quota_unavailable", false, false},
+		{"depleted during unavailable billing", 10, 0, time.Hour, 16 * time.Hour, "quota_unavailable", true, false},
+		{"expired during unavailable billing", 10, 0, -time.Second, 16 * time.Hour, "quota_unavailable", false, false},
+		{"rejected authorization", 10, 0, time.Hour, 0, "quota_authorization_expired", false, false},
+		{"unknown failure", 10, 0, time.Hour, 0, "authorization_expired", false, false},
 		{"future check", 10, 0, time.Hour, -time.Minute, "", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
