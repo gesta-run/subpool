@@ -163,8 +163,14 @@ func (s *Server) handleQuota(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if format == "http-quota" {
+		company, err := s.store.ListProviderAccounts(ctx)
+		if err != nil {
+			slog.Error("failed to list company quota accounts", "error", err)
+			writeOpenAIError(w, http.StatusServiceUnavailable, "quota state is unavailable", "server_error")
+			return
+		}
 		w.Header().Set("Cache-Control", "no-store")
-		writeJSON(w, http.StatusOK, buildHTTPQuotaResponse(accounts, now))
+		writeJSON(w, http.StatusOK, buildHTTPQuotaResponse(accounts, accountsOutsidePool(accounts, company), now))
 		return
 	}
 
@@ -204,31 +210,58 @@ func (s *Server) handleQuota(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// buildHTTPQuotaResponse groups pool accounts by availability, with one row per
-// account quota, so clients can see what is left and which account holds it.
-func buildHTTPQuotaResponse(accounts []domain.ProviderAccount, now time.Time) httpQuotaResponse {
-	available := httpQuotaAccount{ID: "available", Windows: []httpQuotaWindow{}}
-	unavailable := httpQuotaAccount{ID: "unavailable", Windows: []httpQuotaWindow{}}
-	availableCount := 0
-	for i, account := range accounts {
-		parsed := parseAccountQuota(account)
-		windows := accountHTTPQuotaWindows(strconv.Itoa(i+1), httpQuotaAccountName(account, parsed.planType), parsed)
-		if isQuotaAccountAvailable(account, parsed, now) {
-			availableCount++
-			available.Windows = append(available.Windows, windows...)
-		} else {
-			unavailable.Windows = append(unavailable.Windows, windows...)
+// accountsOutsidePool returns the enabled company accounts that the caller's
+// pool cannot route to.
+func accountsOutsidePool(pool, company []domain.ProviderAccount) []domain.ProviderAccount {
+	inPool := make(map[string]bool, len(pool))
+	for _, account := range pool {
+		inPool[account.ID] = true
+	}
+	var outside []domain.ProviderAccount
+	for _, account := range company {
+		if !inPool[account.ID] && account.Status != domain.AccountDisabled {
+			outside = append(outside, account)
 		}
 	}
-	available.Label = "Available (" + strconv.Itoa(availableCount) + ")"
-	unavailable.Label = "Unavailable (" + strconv.Itoa(len(accounts)-availableCount) + ")"
+	return outside
+}
 
-	groups := make([]httpQuotaAccount, 0, 2)
-	if len(accounts) > 0 {
+// buildHTTPQuotaResponse groups the caller's pool accounts by availability and
+// lists the remaining company accounts separately, with one row per account
+// quota, so every employee sees the same accounts and which ones their key uses.
+func buildHTTPQuotaResponse(pool, outside []domain.ProviderAccount, now time.Time) httpQuotaResponse {
+	available := httpQuotaAccount{ID: "available", Windows: []httpQuotaWindow{}}
+	unavailable := httpQuotaAccount{ID: "unavailable", Windows: []httpQuotaWindow{}}
+	notInPool := httpQuotaAccount{ID: "not_in_pool", Windows: []httpQuotaWindow{}}
+	windows := func(position int, account domain.ProviderAccount, parsed parsedAccountQuota) []httpQuotaWindow {
+		return accountHTTPQuotaWindows(strconv.Itoa(position), httpQuotaAccountName(account, parsed.planType), parsed)
+	}
+	availableCount := 0
+	for i, account := range pool {
+		parsed := parseAccountQuota(account)
+		if isQuotaAccountAvailable(account, parsed, now) {
+			availableCount++
+			available.Windows = append(available.Windows, windows(i+1, account, parsed)...)
+		} else {
+			unavailable.Windows = append(unavailable.Windows, windows(i+1, account, parsed)...)
+		}
+	}
+	for i, account := range outside {
+		notInPool.Windows = append(notInPool.Windows, windows(len(pool)+i+1, account, parseAccountQuota(account))...)
+	}
+	available.Label = "Available (" + strconv.Itoa(availableCount) + ")"
+	unavailable.Label = "Unavailable (" + strconv.Itoa(len(pool)-availableCount) + ")"
+	notInPool.Label = "Not in your pool (" + strconv.Itoa(len(outside)) + ")"
+
+	groups := make([]httpQuotaAccount, 0, 3)
+	if len(pool) > 0 {
 		groups = append(groups, available)
 	}
-	if availableCount < len(accounts) {
+	if availableCount < len(pool) {
 		groups = append(groups, unavailable)
+	}
+	if len(outside) > 0 {
+		groups = append(groups, notInPool)
 	}
 	return httpQuotaResponse{Version: 1, Accounts: groups}
 }
@@ -261,7 +294,7 @@ func codexPlanLabel(planType string) string {
 	}
 }
 
-// accountHTTPQuotaWindows keys windows by position in the pool because upstream
+// accountHTTPQuotaWindows keys windows by list position because upstream
 // account IDs must not reach employees.
 func accountHTTPQuotaWindows(position, name string, quota parsedAccountQuota) []httpQuotaWindow {
 	windows := make([]httpQuotaWindow, 0, 3)
@@ -281,7 +314,13 @@ func accountHTTPQuotaWindows(position, name string, quota parsedAccountQuota) []
 		add("copilot_credits", "other", "Copilot credits", 100-c.RemainingPercent, c.ResetAt)
 	}
 	if c := quota.openaiCredits; c != nil && c.GrantedUSD > 0 {
-		add("openai_api_credits", "other", "API credits", c.UsedUSD/c.GrantedUSD*100, c.ExpiresAt)
+		// Grants expire instead of refilling, and clients show resetsAt as a
+		// quota reset, so the expiry belongs in the label.
+		label := "API credits"
+		if c.ExpiresAt > 0 {
+			label += " · expires " + time.Unix(c.ExpiresAt, 0).UTC().Format(time.DateOnly)
+		}
+		add("openai_api_credits", "other", label, c.UsedUSD/c.GrantedUSD*100, 0)
 	}
 	return windows
 }

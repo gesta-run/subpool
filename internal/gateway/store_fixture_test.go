@@ -24,6 +24,8 @@ type fakeStore struct {
 	poolAccounts            []domain.ProviderAccount
 	quotaAccounts           []domain.ProviderAccount
 	quotaAccountsErr        error
+	companyAccounts         []domain.ProviderAccount
+	companyAccountsErr      error
 	usageTotalsTotal        domain.UsageTotals
 	usageTotalsToday        domain.UsageTotals
 	usageTotalsErr          error
