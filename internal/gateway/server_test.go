@@ -43,6 +43,9 @@ func (f *fakeStore) ResolvePinnedAPIKey(_ context.Context, _ []byte, poolID, acc
 func (f *fakeStore) ListPoolProviderAccounts(context.Context, string) ([]domain.ProviderAccount, error) {
 	return f.poolAccounts, nil
 }
+func (f *fakeStore) ListProviderAccounts(context.Context) ([]domain.ProviderAccount, error) {
+	return f.companyAccounts, f.companyAccountsErr
+}
 func (f *fakeStore) ListPoolQuotaAccounts(context.Context, string) ([]domain.ProviderAccount, error) {
 	if f.quotaAccountsErr != nil {
 		return nil, f.quotaAccountsErr

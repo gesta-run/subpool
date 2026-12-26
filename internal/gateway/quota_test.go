@@ -365,6 +365,9 @@ func TestHandleQuotaHTTPQuotaFormatForT3Code(t *testing.T) {
 		"balance": {"granted_usd": 100, "used_usd": 25, "remaining_usd": 75, "expires_at": `+jsonInt(creditsExpiry.Unix())+`}
 	}`)
 
+	disabled := account("acct-secret-4", domain.ProviderCodex, "Team D", string(healthy.QuotaSnapshot))
+	disabled.Status = domain.AccountDisabled
+
 	st := &fakeStore{
 		route: domain.KeyRoute{
 			Key:               domain.APIKey{ID: "key-1", KeyHint: "sk-...1234", Scopes: []string{"responses"}},
@@ -379,6 +382,7 @@ func TestHandleQuotaHTTPQuotaFormatForT3Code(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		accounts []domain.ProviderAccount
+		company  []domain.ProviderAccount
 		want     []httpQuotaAccount
 	}{
 		{
@@ -388,7 +392,7 @@ func TestHandleQuotaHTTPQuotaFormatForT3Code(t *testing.T) {
 				{ID: "available", Label: "Available (2)", Windows: []httpQuotaWindow{
 					{ID: "2:five_hour", Kind: "session", Label: "Team B · Pro $200 · 5-hour", UsedPercent: 20, ResetsAt: sessionReset.Format(time.RFC3339)},
 					{ID: "2:weekly", Kind: "weekly", Label: "Team B · Pro $200 · Weekly", UsedPercent: 30, ResetsAt: weeklyReset.Format(time.RFC3339)},
-					{ID: "3:openai_api_credits", Kind: "other", Label: "API · API credits", UsedPercent: 25, ResetsAt: creditsExpiry.Format(time.RFC3339)},
+					{ID: "3:openai_api_credits", Kind: "other", Label: "API · API credits · expires 2027-01-21", UsedPercent: 25},
 				}},
 				{ID: "unavailable", Label: "Unavailable (1)", Windows: []httpQuotaWindow{exhaustedWindow}},
 			},
@@ -401,10 +405,22 @@ func TestHandleQuotaHTTPQuotaFormatForT3Code(t *testing.T) {
 				{ID: "unavailable", Label: "Unavailable (1)", Windows: []httpQuotaWindow{exhaustedWindow}},
 			},
 		},
-		{name: "returns an empty list for an empty pool", want: []httpQuotaAccount{}},
+		{
+			name:     "separates company accounts outside the pool and hides disabled ones",
+			accounts: []domain.ProviderAccount{exhausted},
+			company:  []domain.ProviderAccount{credits, disabled, exhausted},
+			want: []httpQuotaAccount{
+				{ID: "available", Label: "Available (0)", Windows: []httpQuotaWindow{}},
+				{ID: "unavailable", Label: "Unavailable (1)", Windows: []httpQuotaWindow{exhaustedWindow}},
+				{ID: "not_in_pool", Label: "Not in your pool (1)", Windows: []httpQuotaWindow{
+					{ID: "2:openai_api_credits", Kind: "other", Label: "API · API credits · expires 2027-01-21", UsedPercent: 25},
+				}},
+			},
+		},
+		{name: "returns an empty list without accounts", want: []httpQuotaAccount{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st.quotaAccounts = tc.accounts
+			st.quotaAccounts, st.companyAccounts = tc.accounts, tc.company
 			req := httptest.NewRequest(http.MethodGet, "/v1/subpool/quota?format=http-quota", nil)
 			req.Header.Set("Authorization", "Bearer sk-employee")
 			rec := httptest.NewRecorder()
@@ -428,6 +444,18 @@ func TestHandleQuotaHTTPQuotaFormatForT3Code(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("company accounts error returns 503", func(t *testing.T) {
+		st.companyAccountsErr = errors.New("db down")
+		defer func() { st.companyAccountsErr = nil }()
+		req := httptest.NewRequest(http.MethodGet, "/v1/subpool/quota?format=http-quota", nil)
+		req.Header.Set("Authorization", "Bearer sk-employee")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("status = %d, want 503", rec.Code)
+		}
+	})
 
 	t.Run("invalid format returns 400", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/v1/subpool/quota?format=unknown", nil)
