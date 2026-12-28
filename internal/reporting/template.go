@@ -66,7 +66,11 @@ func Render(c Config, r Report) (Message, error) {
 		text.WriteString("Recorded tokens include cache reads and writes and captured direct usage.\n\nAccount capacity\n")
 	}
 	for _, a := range r.Rows {
-		fmt.Fprintf(&text, "%s: %s · %s | Capacity left: %s", a.Name, a.Requests, a.Share, a.Remaining)
+		accountTitle := a.Name
+		if a.Plan != "" {
+			accountTitle += " · " + a.Plan
+		}
+		fmt.Fprintf(&text, "%s: %s · %s | Capacity left: %s", accountTitle, a.Requests, a.Share, a.Remaining)
 		if a.Reset != "" {
 			fmt.Fprintf(&text, " | %s", a.Reset)
 		}

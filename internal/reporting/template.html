@@ -62,7 +62,7 @@
 {{end}}
 {{range .Rows}}
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-bottom:18px;border:1px solid #e2e8f0;border-radius:14px"><tr><td class="account-content" style="padding:20px 16px">
-<h2 style="margin:0;font-size:18px;line-height:1.45;letter-spacing:-0.3px;font-weight:700;overflow-wrap:break-word">{{.Name}}</h2>
+{{if .Plan}}<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr><td style="vertical-align:top;padding-right:10px"><h2 style="margin:0;font-size:18px;line-height:1.45;letter-spacing:-0.3px;font-weight:700;overflow-wrap:break-word">{{.Name}}</h2></td><td align="right" style="vertical-align:top;white-space:nowrap;padding-top:2px"><span style="display:inline-block;padding:2px 9px;border-radius:999px;background:#edf4ff;color:#0768fa;font-size:12px;line-height:1.5;font-weight:700">{{.Plan}}</span></td></tr></table>{{else}}<h2 style="margin:0;font-size:18px;line-height:1.45;letter-spacing:-0.3px;font-weight:700;overflow-wrap:break-word">{{.Name}}</h2>{{end}}
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:15px 0 11px"><tr>
 <td class="request-value" style="font-size:24px;font-weight:700;letter-spacing:-0.8px;white-space:nowrap;vertical-align:bottom;padding-right:10px">{{.Requests}}{{if $.ModelUsage.Leaderboard}} calls{{else}} · {{.Share}}{{end}}</td>
 <td align="right" style="white-space:nowrap;vertical-align:bottom"><div style="margin-bottom:3px;font-size:13px;color:#637087">{{if .BalanceEstimated}}Estimated remaining{{else}}Remaining{{end}}</div><div style="font-size:{{if gt (len .Remaining) 7}}16px{{else}}26px{{end}};line-height:1.1;font-weight:700;letter-spacing:-0.7px">{{.Remaining}}</div></td>

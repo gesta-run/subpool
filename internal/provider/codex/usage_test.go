@@ -82,3 +82,22 @@ func TestSubscriptionLimitSignalRequiresPrepaidContinuation(t *testing.T) {
 		})
 	}
 }
+
+func TestPlanLabel(t *testing.T) {
+	for _, tc := range []struct {
+		planType, want string
+	}{
+		{"plus", "Plus $20"},
+		{"prolite", "Pro $100"},
+		{"pro", "Pro $200"},
+		{"promax", "Pro $500"},
+		{" ProLite ", "Pro $100"},
+		{"business", "business"},
+		{"", ""},
+		{"   ", ""},
+	} {
+		if got := PlanLabel(tc.planType); got != tc.want {
+			t.Errorf("PlanLabel(%q) = %q, want %q", tc.planType, got, tc.want)
+		}
+	}
+}

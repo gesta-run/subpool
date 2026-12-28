@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gesta-run/subpool/internal/domain"
+	"github.com/gesta-run/subpool/internal/provider/codex"
 	"github.com/gesta-run/subpool/internal/provider/openaibilling"
 	"github.com/gesta-run/subpool/internal/reporting/modelusage"
 )
@@ -35,14 +36,14 @@ type Account struct {
 	ResetCheckedAt           time.Time
 }
 type Row struct {
-	BalanceEstimated                        bool
-	Employees                               []EmployeeRow
-	Name, Requests, Share, Remaining, Reset string
-	Bar                                     int
-	AICredits, ResetCredits, CreditExpiry   string
-	ExpirySoon                              bool
-	HideBar                                 bool
-	BalanceUpdated                          string
+	BalanceEstimated                              bool
+	Employees                                     []EmployeeRow
+	Name, Plan, Requests, Share, Remaining, Reset string
+	Bar                                           int
+	AICredits, ResetCredits, CreditExpiry         string
+	ExpirySoon                                    bool
+	HideBar                                       bool
+	BalanceUpdated                                string
 }
 type ResetResult struct {
 	Account, Outcome, Before, After, Detail string
@@ -91,6 +92,7 @@ func NewReport(c Config, accounts []Account, start, end, now time.Time, partial 
 			}
 			row.Employees = append(row.Employees, EmployeeRow{Name: c.People.Name(employee.Name), Requests: number(employee.Requests), Share: share, Count: employee.Requests})
 		}
+		fillPlan(&row, a)
 		fillQuota(&row, a, now, c.Location)
 		fillCredits(&row, a, now, c.Location)
 		r.Rows = append(r.Rows, row)
@@ -127,6 +129,29 @@ func timeLabel(prefix string, reset, now time.Time, location *time.Location) str
 
 func freshQuota(checked, now time.Time) bool {
 	return !checked.IsZero() && !checked.After(now.Add(time.Minute)) && now.Sub(checked) <= 15*time.Minute
+}
+
+func fillPlan(row *Row, a Account) {
+	if len(a.Snapshot) == 0 {
+		return
+	}
+	var snapshot struct {
+		PlanType string `json:"plan_type"`
+	}
+	if json.Unmarshal(a.Snapshot, &snapshot) != nil {
+		return
+	}
+	planType := strings.TrimSpace(snapshot.PlanType)
+	if planType == "" {
+		return
+	}
+	if planType == openaibilling.PlanType {
+		row.Plan = "API credits"
+		return
+	}
+	if (a.Provider == "" || a.Provider == domain.ProviderCodex) && a.CredentialType != "api_key" {
+		row.Plan = codex.PlanLabel(planType)
+	}
 }
 
 func fillCredits(row *Row, a Account, now time.Time, location *time.Location) {
