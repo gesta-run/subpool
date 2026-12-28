@@ -271,27 +271,10 @@ func httpQuotaAccountName(account domain.ProviderAccount, planType string) strin
 	if account.Provider != "" && account.Provider != domain.ProviderCodex {
 		return account.DisplayName
 	}
-	if plan := codexPlanLabel(planType); plan != "" {
+	if plan := codex.PlanLabel(planType); plan != "" {
 		return account.DisplayName + " · " + plan
 	}
 	return account.DisplayName
-}
-
-// codexPlanLabel names a ChatGPT plan with its monthly US list price. Plans
-// without a single fixed price keep the upstream name.
-func codexPlanLabel(planType string) string {
-	switch planType {
-	case "plus":
-		return "Plus $20"
-	case "prolite":
-		return "Pro $100"
-	case "pro":
-		return "Pro $200"
-	case "promax":
-		return "Pro $500"
-	default:
-		return planType
-	}
 }
 
 // accountHTTPQuotaWindows keys windows by list position because upstream

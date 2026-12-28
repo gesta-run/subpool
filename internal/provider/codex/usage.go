@@ -3,8 +3,27 @@ package codex
 import (
 	"math"
 	"strconv"
+	"strings"
 	"time"
 )
+
+// PlanLabel names a ChatGPT plan with its monthly US list price. Plans without
+// a single fixed price keep the upstream name.
+func PlanLabel(planType string) string {
+	planType = strings.TrimSpace(planType)
+	switch strings.ToLower(planType) {
+	case "plus":
+		return "Plus $20"
+	case "prolite":
+		return "Pro $100"
+	case "pro":
+		return "Pro $200"
+	case "promax":
+		return "Pro $500"
+	default:
+		return planType
+	}
+}
 
 type UsageWindow struct {
 	UsedPercent      float64 `json:"used_percent"`

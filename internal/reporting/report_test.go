@@ -432,3 +432,59 @@ func TestLeaderboardMergesVerifiedIdentitiesAndKeepsGatewayCallsSeparate(t *test
 		t.Fatal("cached snapshot mutated")
 	}
 }
+
+func TestReportAccountPlansRenderInHTMLAndText(t *testing.T) {
+	c := fixtureConfig()
+	now := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
+	reset := now.Add(7 * 24 * time.Hour).Unix()
+	expiry := now.Add(24 * 24 * time.Hour).Unix()
+	// All account identities and numbers are illustrative.
+	accounts := []Account{
+		{Name: "codex1", Email: "primary@example.test", Provider: "codex", CredentialType: "subscription", Requests: 0, CheckedAt: now, Snapshot: []byte(`{"plan_type":"pro","weekly":{"remaining_percent":99,"reset_at":` + jsonInt(reset) + `}}`)},
+		{Name: "member-a", Email: "member-a@example.test", Provider: "codex", CredentialType: "subscription", Requests: 3033, CheckedAt: now, Snapshot: []byte(`{"plan_type":"prolite","weekly":{"remaining_percent":73,"reset_at":` + jsonInt(reset) + `}}`)},
+		{Name: "member-b", Email: "member-b@example.test", Provider: "codex", CredentialType: "subscription", Requests: 100, CheckedAt: now.Add(-30 * time.Minute), Snapshot: []byte(`{"plan_type":"promax","weekly":{"remaining_percent":50,"reset_at":` + jsonInt(reset) + `}}`)},
+		{Name: "member-c", Email: "member-c@example.test", Provider: "codex", CredentialType: "subscription", Requests: 10, CheckedAt: now, Snapshot: []byte(`{"plan_type":"plus","weekly":{"remaining_percent":80,"reset_at":` + jsonInt(reset) + `}}`)},
+		{Name: "OpenAI API - primary@example.test", Provider: "openai_compatible", CredentialType: "api_key", Requests: 102, CheckedAt: now, Snapshot: []byte(`{"plan_type":"openai_api_credits","balance":{"remaining_usd":33,"granted_usd":100,"expires_at":` + jsonInt(expiry) + `,"estimated":true}}`)},
+		{Name: "Copilot Seat", Provider: "copilot", CredentialType: "oauth", Requests: 5, CheckedAt: now, Snapshot: []byte(`{"plan_type":"pro"}`)},
+		{Name: "Codex API Key", Provider: "codex", CredentialType: "api_key", Requests: 2, CheckedAt: now, Snapshot: []byte(`{"plan_type":"pro"}`)},
+		{Name: "Custom Plan", Provider: "codex", CredentialType: "subscription", Requests: 1, CheckedAt: now, Snapshot: []byte(`{"plan_type":"<team>"}`)},
+	}
+	r := NewReport(c, accounts, now.Add(-17*time.Hour), now, now, false, 0)
+	wantPlans := []string{"Pro $200", "Pro $100", "Pro $500", "Plus $20", "API credits", "", "", "<team>"}
+	for i, want := range wantPlans {
+		if r.Rows[i].Plan != want {
+			t.Errorf("row %d (%s): Plan = %q, want %q", i, r.Rows[i].Name, r.Rows[i].Plan, want)
+		}
+	}
+	m, err := Render(c, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Pro $200", "Pro $100", "Pro $500", "Plus $20", "API credits"} {
+		if !strings.Contains(m.HTML, want) {
+			t.Errorf("HTML missing plan %q", want)
+		}
+		if !strings.Contains(m.Text, want) {
+			t.Errorf("Text missing plan %q", want)
+		}
+	}
+	for _, wantText := range []string{
+		"primary@example.test · Pro $200: 0",
+		"member-a@example.test · Pro $100: 3,033",
+		"OpenAI API - primary@example.test · API credits: 102",
+		"Copilot Seat: 5",
+		"Codex API Key: 2",
+	} {
+		if !strings.Contains(m.Text, wantText) {
+			t.Errorf("Text missing %q\nfull text:\n%s", wantText, m.Text)
+		}
+	}
+	if !strings.Contains(m.HTML, "&lt;team&gt;") || strings.Contains(m.HTML, "<team>") {
+		t.Fatal("custom plan was not HTML-escaped")
+	}
+}
+
+func jsonInt(v int64) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
